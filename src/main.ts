@@ -1,7 +1,7 @@
 // Entry point and screen routing: menu -> lobby -> game -> scoreboard.
 
 import './style.css';
-import { CODE_RE, type RosterEntry, type ServerMsg, type Snapshot } from '../worker/protocol';
+import { CODE_RE, type GameEvent, type RosterEntry, type Score, type ServerMsg, type Snapshot } from '../worker/protocol';
 import { ClientGame } from './game';
 import { Input } from './input';
 import { Net, createRoom } from './net';
@@ -18,6 +18,7 @@ interface Session {
   snap: Snapshot | null;
   notice: string;
   play: PlayScreen | null;
+  results: Score[] | null;
 }
 
 /** Everything that exists only while the game screen is showing. */
@@ -62,7 +63,7 @@ function showMenu(notice = ''): void {
 function join(name: string, code: string): void {
   history.replaceState(null, '', `/?r=${code}`);
   renderMessage(root, `Joining ${code}…`);
-  const s: Session = { code, myId: -1, roster: [], snap: null, notice: '', play: null, net: null as unknown as Net };
+  const s: Session = { code, myId: -1, roster: [], snap: null, notice: '', play: null, results: null, net: null as unknown as Net };
   s.net = new Net(code, name, (m) => onMessage(s, m), (st) => {
     if (session !== s) return;
     if (st === 'reconnecting') {
@@ -82,6 +83,7 @@ function onMessage(s: Session, m: ServerMsg): void {
       s.myId = m.playerId;
       s.roster = m.roster;
       s.snap = m.snapshot;
+      s.results = m.results;
       s.notice = '';
       render();
       if (s.play) s.play.game.onSnapshot(m.snapshot);
@@ -100,6 +102,7 @@ function onMessage(s: Session, m: ServerMsg): void {
       s.play?.hud.update(m, s.roster, s.myId);
       break;
     case 'event':
+      onEvent(s, m.ev);
       break;
     case 'error':
       if (['no_room', 'room_full', 'in_progress', 'bad_name'].includes(m.code)) {
@@ -119,8 +122,19 @@ function render(): void {
   const phase = s.snap?.phase ?? 'lobby';
   if (phase !== 'lobby') {
     if (!s.play) openPlay(s);
+    const play = s.play!;
+    if (phase === 'results' && s.results) {
+      play.hud.showResults(s.results, s.roster, s.myId, {
+        onPlayAgain: () => s.net.send({ t: 'playAgain' }),
+        onLeave: () => {
+          history.replaceState(null, '', '/');
+          showMenu();
+        },
+      });
+    } else play.hud.hideResults();
     return;
   }
+  s.results = null;
   closePlay(s);
   renderLobby(root, s.code, s.roster, s.myId, {
     onStart: () => s.net.send({ t: 'startRound' }),
@@ -129,6 +143,24 @@ function render(): void {
       showMenu();
     },
   }, s.notice);
+}
+
+function onEvent(s: Session, ev: GameEvent): void {
+  const hud = s.play?.hud;
+  switch (ev.kind) {
+    case 'roundStart':
+      hud?.showBanner('GO!', 'go', 900);
+      break;
+    case 'legendarySpawn':
+      hud?.showBanner(`${ev.count} LEGENDARY LOOT appeared!`, 'legend', 2500);
+      break;
+    case 'roundEnd':
+      s.results = ev.scores;
+      render();
+      break;
+    default:
+      break;
+  }
 }
 
 function openPlay(s: Session): void {

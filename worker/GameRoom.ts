@@ -4,10 +4,16 @@ import {
   CODE_RE,
   MAX_PLAYERS,
   MIN_PLAYERS,
+  COUNTDOWN_SECONDS,
+  LAST_ITEMS_SECONDS,
+  ROUND_SECONDS,
+  TICK_HZ,
   TICK_MS,
   cleanName,
+  type Score,
   type ClientMsg,
   type ErrorCode,
+  type GameEvent,
   type Phase,
   type RosterEntry,
   type ServerMsg,
@@ -40,12 +46,17 @@ interface RoomRecord {
   nextOrder: number;
   phase: Phase;
   players: PlayerInfo[];
+  results: Score[] | null;
 }
 
 export class GameRoom extends DurableObject<Env> {
   private room: RoomRecord | null = null;
   private game: GameSim | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Ticks left in the current countdown or round. */
+  private timeLeft = 0;
+  private lastItemsAt = 0;
+  private secondWaveAt = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -53,7 +64,7 @@ export class GameRoom extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(async () => {
       this.room = (await ctx.storage.get<RoomRecord>('room')) ?? null;
-      if (this.room && this.room.phase !== 'lobby') {
+      if (this.room && (this.room.phase === 'countdown' || this.room.phase === 'playing')) {
         // The in-memory game does not survive an eviction; fall back to the lobby.
         this.room.phase = 'lobby';
       }
@@ -65,7 +76,7 @@ export class GameRoom extends DurableObject<Env> {
   /** Reserve this room for a newly generated code. Returns false if it is in use. */
   async claim(code: string): Promise<boolean> {
     if (this.room) return false;
-    this.room = { code, nextId: 1, nextOrder: 1, phase: 'lobby', players: [] };
+    this.room = { code, nextId: 1, nextOrder: 1, phase: 'lobby', players: [], results: null };
     await this.save();
     await this.ctx.storage.setAlarm(Date.now() + IDLE_DESTROY_MS);
     return true;
@@ -105,10 +116,13 @@ export class GameRoom extends DurableObject<Env> {
         this.onStartRound(ws, pid);
         break;
       case 'input':
-        this.game?.queueInput(pid, msg.seq, msg.dx, msg.dy);
+        if (this.room.phase === 'playing') this.game?.queueInput(pid, msg.seq, msg.dx, msg.dy);
         break;
       case 'interact':
         if (this.room.phase === 'playing') this.game?.interact(pid);
+        break;
+      case 'playAgain':
+        await this.onPlayAgain(ws, pid);
         break;
       default:
         break;
@@ -169,7 +183,7 @@ export class GameRoom extends DurableObject<Env> {
 
     const name = cleanName(msg.displayName);
     if (!name) return this.fail(ws, 'bad_name', 'Pick a name using letters or numbers.', true);
-    if (room.phase !== 'lobby') {
+    if (room.phase === 'countdown' || room.phase === 'playing') {
       return this.fail(ws, 'in_progress', 'A round is being played. Try again when it ends.', true);
     }
     const freeBase = BASE_ORDER.filter((b) => b < MAP.bases.length).find(
@@ -205,13 +219,38 @@ export class GameRoom extends DurableObject<Env> {
 
   // ------------------------------------------------------------ game loop
 
+  private async onPlayAgain(ws: WebSocket, pid: number): Promise<void> {
+    const room = this.room!;
+    if (room.phase !== 'results') return;
+    if (this.hostId() !== pid) return this.fail(ws, 'not_host', 'Only the host can restart.');
+    const live = this.connectedIds();
+    room.players = room.players.filter((p) => live.has(p.id));
+    room.phase = 'lobby';
+    room.results = null;
+    this.game = null;
+    await this.save();
+    this.broadcastRoster();
+    this.broadcast({ t: 'snapshot', ...this.snapshot() });
+  }
+
+  private roundTicks(): number {
+    const override = Number(this.env.ROUND_SECONDS);
+    const secs = Number.isFinite(override) && override >= 10 ? override : ROUND_SECONDS;
+    return Math.round(secs * TICK_HZ);
+  }
+
   private startGame(): void {
     const room = this.room!;
     const live = this.connectedIds();
     // Players who left before the start are dropped.
     room.players = room.players.filter((p) => live.has(p.id));
     this.game = new GameSim(room.players.map((p) => ({ id: p.id, base: p.base })));
-    room.phase = 'playing';
+    room.phase = 'countdown';
+    room.results = null;
+    this.timeLeft = COUNTDOWN_SECONDS * TICK_HZ;
+    const round = this.roundTicks();
+    this.lastItemsAt = Math.min(LAST_ITEMS_SECONDS * TICK_HZ, Math.floor(round / 2));
+    this.secondWaveAt = Math.floor(this.lastItemsAt / 2);
     void this.save();
     this.broadcastRoster();
     this.stopTimer();
@@ -225,12 +264,40 @@ export class GameRoom extends DurableObject<Env> {
 
   private tick(): void {
     const g = this.game;
-    if (!g) return this.stopTimer();
-    const events = g.step();
+    const room = this.room;
+    if (!g || !room) return this.stopTimer();
+    const events: GameEvent[] = [];
+    this.timeLeft--;
+
+    if (room.phase === 'countdown') {
+      if (this.timeLeft <= 0) {
+        room.phase = 'playing';
+        this.timeLeft = this.roundTicks();
+        events.push({ kind: 'roundStart' });
+      }
+    } else if (room.phase === 'playing') {
+      events.push(...g.step());
+      if (this.timeLeft === this.lastItemsAt) {
+        const n = room.players.length;
+        events.push({ kind: 'lastItems' });
+        events.push({ kind: 'legendarySpawn', count: g.spawnLegendaries(Math.min(5, Math.ceil(n / 2) + 1)) });
+      } else if (this.timeLeft === this.secondWaveAt) {
+        const placed = g.spawnLegendaries(Math.max(1, Math.ceil(room.players.length / 3)));
+        if (placed > 0) events.push({ kind: 'legendarySpawn', count: placed });
+      }
+      if (this.timeLeft <= 0) {
+        // Buzzer: only stashed items count. Carried items count for nobody.
+        room.phase = 'results';
+        room.results = g.scores();
+        events.push({ kind: 'roundEnd', scores: room.results });
+        this.stopTimer();
+        void this.save();
+      }
+    }
+
     this.broadcast({ t: 'snapshot', ...this.snapshot() });
     for (const ev of events) this.broadcast({ t: 'event', ev });
   }
-
 
   private async onSocketGone(ws: WebSocket): Promise<void> {
     let att: Attachment | null = null;
@@ -303,7 +370,8 @@ export class GameRoom extends DurableObject<Env> {
   private snapshot(): Snapshot {
     const phase = this.room?.phase ?? 'lobby';
     if (!this.game) return { tick: 0, phase, timeLeft: 0, players: [], items: [], stashes: [] };
-    return this.game.snapshot(phase, 0, this.connectedIds());
+    const timeLeft = phase === 'countdown' || phase === 'playing' ? Math.max(0, this.timeLeft) : 0;
+    return this.game.snapshot(phase, timeLeft, this.connectedIds());
   }
 
 
@@ -339,6 +407,7 @@ export class GameRoom extends DurableObject<Env> {
       rejoinToken: p.token,
       roster: this.roster(),
       snapshot: this.snapshot(),
+      results: this.room?.results ?? null,
     });
   }
 

@@ -91,7 +91,7 @@ export type GameEvent =
   | { kind: 'legendarySpawn'; count: number }
   | { kind: 'lastItems' }
   | { kind: 'roundStart' }
-  | { kind: 'roundEnd'; scores: { id: number; score: number }[] }
+  | { kind: 'roundEnd'; scores: Score[] }
   | { kind: 'emote'; player: number; id: number };
 
 export type ErrorCode =
@@ -103,8 +103,25 @@ export type ErrorCode =
   | 'not_host'
   | 'too_few_players';
 
+export interface Score {
+  id: number;
+  score: number;
+}
+
+export const COUNTDOWN_SECONDS = 3;
+export const ROUND_SECONDS = 240;
+export const LAST_ITEMS_SECONDS = 60;
+
 export type ServerMsg =
-  | { t: 'joined'; playerId: number; isHost: boolean; rejoinToken: string; roster: RosterEntry[]; snapshot: Snapshot }
+  | {
+      t: 'joined';
+      playerId: number;
+      isHost: boolean;
+      rejoinToken: string;
+      roster: RosterEntry[];
+      snapshot: Snapshot;
+      results: Score[] | null; // final scores while the scoreboard is showing
+    }
   | { t: 'roster'; roster: RosterEntry[] }
   | ({ t: 'snapshot' } & Snapshot)
   | { t: 'event'; ev: GameEvent }

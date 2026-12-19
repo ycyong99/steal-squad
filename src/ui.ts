@@ -5,8 +5,10 @@ import {
   CODE_LENGTH,
   MIN_PLAYERS,
   NAME_MAX,
+  TICK_HZ,
   stashValue,
   type RosterEntry,
+  type Score,
   type Snapshot,
 } from '../worker/protocol';
 import { PLAYER_COLOURS } from './config';
@@ -197,9 +199,77 @@ export class Hud {
   private lastBoardKey = '';
   private hint = h('div', { class: 'hint-bar' });
   private lastAction: string | null = '';
+  private timer = h('div', { class: 'timer hidden' });
+  private countdown = h('div', { class: 'countdown' });
+  private banner = h('div', { class: 'banner' });
+  private bannerTimer = 0;
+  private results = h('div', { class: 'results hidden' });
+  private lastTimerText = '';
 
   constructor(readonly root: HTMLElement) {
-    root.append(this.board, this.hint);
+    root.append(this.timer, this.board, this.hint, this.countdown, this.banner, this.results);
+  }
+
+  /** Short announcement across the middle of the screen. */
+  showBanner(text: string, cls = '', ms = 1800): void {
+    this.banner.textContent = text;
+    this.banner.className = `banner show ${cls}`;
+    clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => (this.banner.className = 'banner'), ms);
+  }
+
+  showResults(scores: Score[], roster: RosterEntry[], myId: number, cb: { onPlayAgain(): void; onLeave(): void }): void {
+    const rows = scores
+      .map((sc) => {
+        const r = roster.find((q) => q.id === sc.id);
+        return { ...sc, name: r?.name ?? '?', base: r?.base ?? 0 };
+      })
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    const top = rows.length ? rows[0].score : 0;
+    const winners = rows.filter((r) => r.score === top);
+    const medal = ['🥇', '🥈', '🥉'];
+    // Ties share a rank: rank = 1 + number of players with a strictly higher score.
+    const list = h('ol', { class: 'final' });
+    for (const r of rows) {
+      const rank = rows.filter((q) => q.score > r.score).length;
+      list.append(
+        h(
+          'li',
+          { class: r.id === myId ? 'me' : '' },
+          h('span', { class: 'rank' }, medal[rank] ?? String(rank + 1)),
+          h('span', { class: 'dot', style: `background:${PLAYER_COLOURS[r.base % PLAYER_COLOURS.length]}` }),
+          h('span', { class: 'pname' }, r.name),
+          h('span', { class: 'sb-score' }, `${r.score}`),
+        ),
+      );
+    }
+    const isHost = roster.find((r) => r.id === myId)?.host ?? false;
+    const title =
+      winners.length > 1
+        ? `It's a tie! ${winners.map((w) => w.name).join(' & ')}`
+        : winners.length === 1
+          ? `${winners[0].name} wins!`
+          : 'Round over';
+    const again = h('button', { class: 'btn primary big', type: 'button' }, 'Play again');
+    again.onclick = cb.onPlayAgain;
+    const leave = h('button', { class: 'btn small ghost', type: 'button' }, 'Leave');
+    leave.onclick = cb.onLeave;
+    this.results.replaceChildren(
+      h(
+        'div',
+        { class: 'results-card' },
+        h('div', { class: 'label' }, 'Final stash'),
+        h('h2', { class: 'winner' }, title),
+        list,
+        isHost ? again : h('div', { class: 'hint' }, 'Waiting for the host to play again…'),
+        leave,
+      ),
+    );
+    this.results.classList.remove('hidden');
+  }
+
+  hideResults(): void {
+    this.results.classList.add('hidden');
   }
 
   /** Context hint for keyboard players (the touch button arrives with the mobile layout). */
@@ -220,6 +290,20 @@ export class Hud {
 
   /** Called on every snapshot; only touches the DOM when something changed. */
   update(snap: Snapshot, roster: RosterEntry[], myId: number): void {
+    // Countdown and round timer.
+    const secs = Math.ceil(snap.timeLeft / TICK_HZ);
+    if (snap.phase === 'countdown') {
+      this.countdown.textContent = String(Math.max(1, secs));
+      this.countdown.classList.add('show');
+    } else this.countdown.classList.remove('show');
+    const t = snap.phase === 'playing' ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : '';
+    if (t !== this.lastTimerText) {
+      this.lastTimerText = t;
+      this.timer.textContent = t;
+      this.timer.classList.toggle('urgent', snap.phase === 'playing' && secs <= 60);
+      this.timer.classList.toggle('hidden', t === '');
+    }
+
     const rows = snap.stashes
       .map((st) => {
         const r = roster.find((q) => q.id === st.o);

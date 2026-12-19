@@ -140,6 +140,16 @@ export class GameSim {
 
   // ------------------------------------------------------------ simulation
 
+  /**
+   * The comeback mechanic: legendary items appear only near the end.
+   * Returns how many were actually placed.
+   */
+  spawnLegendaries(count: number): number {
+    let n = 0;
+    for (let i = 0; i < count; i++) if (this.spawnFloorItem(Tier.Legendary)) n++;
+    return n;
+  }
+
   /** Advance one tick. Returns the events that happened during it. */
   step(): GameEvent[] {
     this.tick++;
