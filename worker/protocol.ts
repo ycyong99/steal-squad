@@ -27,6 +27,10 @@ export const PF = { Frozen: 1, Stealing: 2, Connected: 4, Immune: 8 } as const;
 
 export type Phase = 'lobby' | 'countdown' | 'playing' | 'results';
 
+/** Bot skill, set by the host for all bots in the room. */
+export type BotLevel = 'easy' | 'normal';
+export const BOT_LEVELS: readonly BotLevel[] = ['easy', 'normal'];
+
 // ---------------------------------------------------------------- client -> server
 
 export type ClientMsg =
@@ -35,6 +39,9 @@ export type ClientMsg =
   | { t: 'interact' }
   | { t: 'emote'; id: number }
   | { t: 'startRound' } // host only
+  | { t: 'addBot' } // host only, lobby
+  | { t: 'removeBot' } // host only, lobby: removes the most recently added bot
+  | { t: 'botLevel'; level: BotLevel } // host only, lobby
   | { t: 'playAgain' }; // host only, results -> lobby
 
 // ---------------------------------------------------------------- server -> client
@@ -81,6 +88,7 @@ export interface RosterEntry {
   base: number; // base index on the map; also the player's colour index
   host: boolean;
   connected: boolean;
+  isBot: boolean;
 }
 
 export type GameEvent =
@@ -119,10 +127,11 @@ export type ServerMsg =
       isHost: boolean;
       rejoinToken: string;
       roster: RosterEntry[];
+      botLevel: BotLevel;
       snapshot: Snapshot;
       results: Score[] | null; // final scores while the scoreboard is showing
     }
-  | { t: 'roster'; roster: RosterEntry[] }
+  | { t: 'roster'; roster: RosterEntry[]; botLevel: BotLevel }
   | ({ t: 'snapshot' } & Snapshot)
   | { t: 'event'; ev: GameEvent }
   | { t: 'error'; code: ErrorCode; message: string };

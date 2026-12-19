@@ -242,6 +242,13 @@ export class Renderer {
       ctx.strokeText(r.name, p.x, p.y + 28);
       ctx.fillStyle = '#fff';
       ctx.fillText(r.name, p.x, p.y + 28);
+      if (r.isBot) {
+        ctx.font = 'bold 9px system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(p.x - 12, p.y + 32, 24, 11);
+        ctx.fillStyle = '#c8cbe0';
+        ctx.fillText('BOT', p.x, p.y + 41);
+      }
     }
     // Carried item floats above the head, visible to everyone.
     if (p.carry >= 0) {

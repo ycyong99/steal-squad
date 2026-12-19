@@ -28,7 +28,7 @@ export const FREEZE_TICKS = 3 * TICK_HZ; // frozen after being tagged
 const IMMUNE_TICKS = Math.round(1.5 * TICK_HZ); // can't be re-tagged right after unfreezing
 const TAG_RADIUS = 28; // px between centres
 
-interface LivePlayer {
+export interface LivePlayer {
   id: number;
   base: number;
   x: number;
@@ -46,7 +46,7 @@ interface LivePlayer {
   moved: boolean; // moved during the current tick
 }
 
-interface FloorItem {
+export interface FloorItem {
   id: number;
   x: number;
   y: number;

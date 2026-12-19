@@ -115,6 +115,33 @@ Controls:
 | Keyboard | WASD or arrow keys | Space, E or Enter |
 | Touch | Put a thumb anywhere on the screen and drag (floating thumbstick) | Round button at the bottom right |
 
+### Bots
+
+Not enough people online? The host fills the room with bots in the lobby.
+
+| Control (host only, lobby) | Effect |
+|---|---|
+| **+ Add bot** | Adds one bot, up to 8 players in total. Bots are named ROBO, BLIP, NOVA, ZAP, BOLT, PIXEL, TURBO, GIZMO, in that order. |
+| **− Bot** | Removes the most recently added bot. |
+| **Easy / Normal** | Skill of all bots in the room. Default: Easy. |
+
+- A bot looks like any other player, with a small `BOT` tag under its name (and in the lobby list).
+- With 1 human, the host can start a round once 1 bot is in the room (minimum 2 players).
+- If a human joins a full lobby, the newest bot leaves to make room.
+- Bots play by the same rules as humans. You can steal from them, and they can steal from you and from each other. A bot caught in your base is frozen like anyone else.
+- Bots emote at most once per round.
+
+How bots play: they walk to the nearest loot item that no other bot is going for, carry it home, and sometimes go raiding. A raid targets the richest stash 70% of the time and a random one otherwise. A bot standing in its own base chases a thief who is stealing there.
+
+| Setting | Easy | Normal | Human |
+|---|---|---|---|
+| Walking speed | 90 px/s | 135 px/s | 150 px/s |
+| Wait in a target base before pressing STEAL | 0.4 s | 0.2 s | — |
+| Chance to raid after each deposit | 20% | 40% | — |
+| Pause after a deposit | 0.5–1.7 s | 0.2–0.8 s | — |
+
+Tuning lives in `BOT_TUNING` in `worker/bots.ts`. Measured balance, from a headless simulation of 60 three-minute rounds: a scripted player who walks at full speed to the nearest loot, banks it and raids sometimes, against 3 Easy bots, won 55% of rounds. A bot won 40% (about 13% per bot), and 5% were ties. Re-run it after a tuning change with the "bots" tests in `npm test`, or adapt `test/rules.test.ts` → `botRound()`.
+
 ---
 
 ## Edit the map
@@ -178,6 +205,8 @@ worker/
   inline.ts      Alternative entry for deploy:inline (page bundled in the script)
   GameRoom.ts    Durable Object: one per room code; sockets, lobby, phases, tick loop
   game.ts        Pure game rules for one round (movement, loot, steal, tag, scores)
+  bots.ts        Server-side bot players (SEEK / BANK / RAID), stepped in the room's tick
+  path.ts        Grid pathfinding (BFS over the tilemap) for bots and test bots
   sim.ts         Shared map parsing, movement and wall collision (server AND client)
   protocol.ts    Shared message types and constants (server AND client)
   map.json       Tilemap
@@ -262,6 +291,8 @@ npm test
 
 Unit tests of the rules in `worker/game.ts`: loot spawning, pickup, deposit, one item at a time, input flood speed cap, the 1.5-second steal, steal cancel on movement, tag and freeze, drop and recovery, and who can tag.
 
+Bot tests (`worker/bots.ts`): every bot banks loot; bots steal from each other; bots never move faster than a human; at most one emote per bot per round; a raiding bot is tagged by a defending human; and the tick cost of 1 human + 7 bots. Measured: about 0.02 ms per tick on a laptop, against a 66.7 ms tick budget.
+
 ```bash
 npm run dev
 ```
@@ -271,6 +302,17 @@ npm run test:e2e
 ```
 
 End-to-end tests with headless bots against the local server: loot and deposit, steal and tag, and a full round (countdown, legendary wave, results, final scores equal stash values, carried items not counted). Set `BOTS=8` for an 8-player round.
+
+`test/e2e-bots.ts`: 1 headless human + 3 server-side Easy bots play a full round. The test checks:
+- only the host can add bots;
+- the roster flags;
+- every bot banks loot;
+- bot-on-bot steals happen;
+- the 15 Hz tick rate holds;
+- results include bots;
+- a human joining a full lobby replaces a bot.
+
+Measured on `wrangler dev`: mean snapshot gap 67.4 ms, worst 69 ms.
 
 To run the bots against a deployed site, set `SECURE=1` and `HOST` to the site's host name (behind an HTTPS proxy, also set `NODE_USE_ENV_PROXY=1`):
 

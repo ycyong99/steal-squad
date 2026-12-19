@@ -11,6 +11,8 @@ import {
   TICK_HZ,
   TICK_MS,
   cleanName,
+  BOT_LEVELS,
+  type BotLevel,
   type Score,
   type ClientMsg,
   type ErrorCode,
@@ -21,6 +23,7 @@ import {
   type Snapshot,
 } from './protocol';
 import { GameSim } from './game';
+import { BOT_NAMES, BotSquad } from './bots';
 import { BASE_ORDER, MAP } from './sim';
 
 /** Room is wiped after this long with no connected sockets. */
@@ -38,6 +41,7 @@ interface PlayerInfo {
   token: string;
   base: number;
   order: number; // join order; earliest connected player is host
+  bot?: boolean; // server-side bot: no socket, never host
 }
 
 /** Persisted room record (small; written only on roster / phase changes). */
@@ -48,11 +52,13 @@ interface RoomRecord {
   phase: Phase;
   players: PlayerInfo[];
   results: Score[] | null;
+  botLevel?: BotLevel; // default 'easy'
 }
 
 export class GameRoom extends DurableObject<Env> {
   private room: RoomRecord | null = null;
   private game: GameSim | null = null;
+  private squad: BotSquad | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Ticks left in the current countdown or round. */
   private timeLeft = 0;
@@ -116,6 +122,11 @@ export class GameRoom extends DurableObject<Env> {
     switch (msg.t) {
       case 'startRound':
         this.onStartRound(ws, pid);
+        break;
+      case 'addBot':
+      case 'removeBot':
+      case 'botLevel':
+        await this.onBotCommand(ws, pid, msg);
         break;
       case 'input':
         if (this.room.phase === 'playing') this.game?.queueInput(pid, msg.seq, msg.dx, msg.dy);
@@ -200,9 +211,12 @@ export class GameRoom extends DurableObject<Env> {
     if (room.phase === 'countdown' || room.phase === 'playing') {
       return this.fail(ws, 'in_progress', 'A round is being played. Try again when it ends.', true);
     }
-    const freeBase = BASE_ORDER.filter((b) => b < MAP.bases.length).find(
-      (b) => !room.players.some((p) => p.base === b),
-    );
+    if (room.phase === 'lobby' && room.players.length >= MAX_PLAYERS) {
+      // Humans take priority: a full lobby gives up its newest bot.
+      const bot = this.newestBot();
+      if (bot) room.players = room.players.filter((p) => p !== bot);
+    }
+    const freeBase = this.freeBase();
     if (room.players.length >= MAX_PLAYERS || freeBase === undefined) {
       return this.fail(ws, 'room_full', 'This room is full.', true);
     }
@@ -225,10 +239,47 @@ export class GameRoom extends DurableObject<Env> {
     const room = this.room!;
     if (this.hostId() !== pid) return this.fail(ws, 'not_host', 'Only the host can start.');
     if (room.phase !== 'lobby') return;
-    if (this.connectedIds().size < MIN_PLAYERS) {
-      return this.fail(ws, 'too_few_players', `Need at least ${MIN_PLAYERS} players.`);
+    if (this.liveIds().size < MIN_PLAYERS) {
+      return this.fail(ws, 'too_few_players', `Need at least ${MIN_PLAYERS} players. Add a bot?`);
     }
     this.startGame();
+  }
+
+  private async onBotCommand(
+    ws: WebSocket,
+    pid: number,
+    msg: Extract<ClientMsg, { t: 'addBot' | 'removeBot' | 'botLevel' }>,
+  ): Promise<void> {
+    const room = this.room!;
+    if (room.phase !== 'lobby') return;
+    if (this.hostId() !== pid) return this.fail(ws, 'not_host', 'Only the host can change bots.');
+    if (msg.t === 'addBot') {
+      const base = this.freeBase();
+      if (room.players.length >= MAX_PLAYERS || base === undefined) return;
+      const used = new Set(room.players.filter((p) => p.bot).map((p) => p.name));
+      const name = BOT_NAMES.find((n) => !used.has(n)) ?? 'BOT';
+      room.players.push({ id: room.nextId++, name, token: '', base, order: room.nextOrder++, bot: true });
+    } else if (msg.t === 'removeBot') {
+      const bot = this.newestBot();
+      if (!bot) return;
+      room.players = room.players.filter((p) => p !== bot);
+    } else {
+      if (!BOT_LEVELS.includes(msg.level)) return;
+      room.botLevel = msg.level;
+    }
+    await this.save();
+    this.broadcastRoster();
+  }
+
+  private newestBot(): PlayerInfo | undefined {
+    let best: PlayerInfo | undefined;
+    for (const p of this.room?.players ?? []) if (p.bot && (!best || p.order > best.order)) best = p;
+    return best;
+  }
+
+  private freeBase(): number | undefined {
+    const players = this.room?.players ?? [];
+    return BASE_ORDER.filter((b) => b < MAP.bases.length).find((b) => !players.some((p) => p.base === b));
   }
 
   // ------------------------------------------------------------ game loop
@@ -237,11 +288,12 @@ export class GameRoom extends DurableObject<Env> {
     const room = this.room!;
     if (room.phase !== 'results') return;
     if (this.hostId() !== pid) return this.fail(ws, 'not_host', 'Only the host can restart.');
-    const live = this.connectedIds();
+    const live = this.liveIds();
     room.players = room.players.filter((p) => live.has(p.id));
     room.phase = 'lobby';
     room.results = null;
     this.game = null;
+    this.squad = null;
     await this.save();
     this.broadcastRoster();
     this.broadcast({ t: 'snapshot', ...this.snapshot() });
@@ -255,10 +307,14 @@ export class GameRoom extends DurableObject<Env> {
 
   private startGame(): void {
     const room = this.room!;
-    const live = this.connectedIds();
+    const live = this.liveIds();
     // Players who left before the start are dropped.
     room.players = room.players.filter((p) => live.has(p.id));
     this.game = new GameSim(room.players.map((p) => ({ id: p.id, base: p.base })));
+    this.squad = new BotSquad(
+      room.players.filter((p) => p.bot).map((p) => p.id),
+      room.botLevel ?? 'easy',
+    );
     room.phase = 'countdown';
     room.results = null;
     this.timeLeft = COUNTDOWN_SECONDS * TICK_HZ;
@@ -290,7 +346,10 @@ export class GameRoom extends DurableObject<Env> {
         events.push({ kind: 'roundStart' });
       }
     } else if (room.phase === 'playing') {
+      // Bots decide first and queue ordinary intents; then everyone moves under the same rules.
+      this.squad?.drive(g);
       events.push(...g.step());
+      for (const e of this.squad?.react(events) ?? []) events.push({ kind: 'emote', player: e.player, id: e.id });
       if (this.timeLeft === this.lastItemsAt) {
         const n = room.players.length;
         events.push({ kind: 'lastItems' });
@@ -350,6 +409,14 @@ export class GameRoom extends DurableObject<Env> {
     return this.openSockets().filter((s) => (s.deserializeAttachment() as Attachment | null)?.pid === pid);
   }
 
+  /** Connected humans plus all bots: everyone who is "in the room" right now. */
+  private liveIds(): Set<number> {
+    const ids = this.connectedIds();
+    for (const p of this.room?.players ?? []) if (p.bot) ids.add(p.id);
+    return ids;
+  }
+
+  /** Humans with an open socket. */
   private connectedIds(): Set<number> {
     const ids = new Set<number>();
     for (const s of this.openSockets()) {
@@ -370,7 +437,7 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   private roster(): RosterEntry[] {
-    const live = this.connectedIds();
+    const live = this.liveIds();
     const host = this.hostId();
     return (this.room?.players ?? []).map((p) => ({
       id: p.id,
@@ -378,6 +445,7 @@ export class GameRoom extends DurableObject<Env> {
       base: p.base,
       host: p.id === host,
       connected: live.has(p.id),
+      isBot: p.bot === true,
     }));
   }
 
@@ -385,7 +453,7 @@ export class GameRoom extends DurableObject<Env> {
     const phase = this.room?.phase ?? 'lobby';
     if (!this.game) return { tick: 0, phase, timeLeft: 0, players: [], items: [], stashes: [] };
     const timeLeft = phase === 'countdown' || phase === 'playing' ? Math.max(0, this.timeLeft) : 0;
-    return this.game.snapshot(phase, timeLeft, this.connectedIds());
+    return this.game.snapshot(phase, timeLeft, this.liveIds());
   }
 
 
@@ -410,7 +478,7 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   private broadcastRoster(): void {
-    this.broadcast({ t: 'roster', roster: this.roster() });
+    this.broadcast({ t: 'roster', roster: this.roster(), botLevel: this.room?.botLevel ?? 'easy' });
   }
 
   private sendJoined(ws: WebSocket, p: PlayerInfo): void {
@@ -420,6 +488,7 @@ export class GameRoom extends DurableObject<Env> {
       isHost: this.hostId() === p.id,
       rejoinToken: p.token,
       roster: this.roster(),
+      botLevel: this.room?.botLevel ?? 'easy',
       snapshot: this.snapshot(),
       results: this.room?.results ?? null,
     });

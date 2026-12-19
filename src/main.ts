@@ -1,7 +1,7 @@
 // Entry point and screen routing: menu -> lobby -> game -> scoreboard.
 
 import './style.css';
-import { CODE_RE, TICK_HZ, type GameEvent, type RosterEntry, type Score, type ServerMsg, type Snapshot } from '../worker/protocol';
+import { CODE_RE, TICK_HZ, type BotLevel, type GameEvent, type RosterEntry, type Score, type ServerMsg, type Snapshot } from '../worker/protocol';
 import { sfx } from './audio';
 import { GAME_TITLE, ITEM_NAMES } from './config';
 import { ClientGame } from './game';
@@ -18,6 +18,7 @@ interface Session {
   net: Net;
   myId: number;
   roster: RosterEntry[];
+  botLevel: BotLevel;
   snap: Snapshot | null;
   notice: string;
   play: PlayScreen | null;
@@ -66,7 +67,7 @@ function showMenu(notice = ''): void {
 function join(name: string, code: string): void {
   history.replaceState(null, '', `/?r=${code}`);
   renderMessage(root, `Joining ${code}…`);
-  const s: Session = { code, myId: -1, roster: [], snap: null, notice: '', play: null, results: null, net: null as unknown as Net };
+  const s: Session = { code, myId: -1, roster: [], botLevel: 'easy', snap: null, notice: '', play: null, results: null, net: null as unknown as Net };
   s.net = new Net(code, name, (m) => onMessage(s, m), (st) => {
     if (session !== s) return;
     if (st === 'closed') {
@@ -90,6 +91,7 @@ function onMessage(s: Session, m: ServerMsg): void {
       if (s.myId !== m.playerId) closePlay(s);
       s.myId = m.playerId;
       s.roster = m.roster;
+      s.botLevel = m.botLevel;
       s.snap = m.snapshot;
       s.results = m.results;
       s.notice = '';
@@ -101,6 +103,7 @@ function onMessage(s: Session, m: ServerMsg): void {
       break;
     case 'roster':
       s.roster = m.roster;
+      s.botLevel = m.botLevel;
       render();
       break;
     case 'snapshot':
@@ -150,8 +153,11 @@ function render(): void {
   }
   s.results = null;
   closePlay(s);
-  renderLobby(root, s.code, s.roster, s.myId, {
+  renderLobby(root, s.code, s.roster, s.myId, s.botLevel, {
     onStart: () => s.net.send({ t: 'startRound' }),
+    onAddBot: () => s.net.send({ t: 'addBot' }),
+    onRemoveBot: () => s.net.send({ t: 'removeBot' }),
+    onBotLevel: (level) => s.net.send({ t: 'botLevel', level }),
     onLeave: () => {
       history.replaceState(null, '', '/');
       showMenu();

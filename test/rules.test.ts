@@ -170,3 +170,83 @@ test('after a rejoin the server accepts input numbering from 1 again', () => {
   g.step();
   assert.ok(p.x > x0);
 });
+
+// ---------------------------------------------------------------- bots
+
+import { BotSquad } from '../worker/bots';
+import { STEP_PX } from '../worker/sim';
+import { TICK_HZ } from '../worker/protocol';
+import type { GameEvent } from '../worker/protocol';
+
+/** Run a round the way GameRoom does (bots drive, then step; legendary waves at 60 s and 30 s). */
+function botRound(seed: number, humans: number, bots: number, level: 'easy' | 'normal', secs = 180) {
+  const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const order = [0, 4, 2, 6, 1, 5, 3, 7];
+  const roster = Array.from({ length: humans + bots }, (_, i) => ({ id: i + 1, base: order[i] }));
+  const g = new GameSim(roster, { rng });
+  const squad = new BotSquad(roster.slice(humans).map((r) => r.id), level, rng);
+  const events: GameEvent[] = [];
+  let maxStep = 0;
+  for (let left = secs * TICK_HZ; left > 0; left--) {
+    const before = new Map([...g.players.values()].map((p) => [p.id, { x: p.x, y: p.y }]));
+    squad.drive(g);
+    const ev = g.step();
+    ev.push(...squad.react(ev).map((e) => ({ kind: 'emote' as const, player: e.player, id: e.id })));
+    events.push(...ev);
+    if (left === 60 * TICK_HZ) g.spawnLegendaries(3);
+    if (left === 30 * TICK_HZ) g.spawnLegendaries(2);
+    for (const p of g.players.values()) {
+      const b = before.get(p.id)!;
+      maxStep = Math.max(maxStep, Math.abs(p.x - b.x), Math.abs(p.y - b.y));
+    }
+  }
+  return { g, events, maxStep, botIds: squad.brains.map((b) => b.id) };
+}
+
+test('bots collect loot and bank it', () => {
+  const { events, botIds } = botRound(7, 1, 3, 'easy', 60);
+  for (const id of botIds) {
+    assert.ok(events.some((e) => e.kind === 'deposit' && e.player === id), `bot ${id} never deposited`);
+  }
+});
+
+test('bots steal from each other, not only from humans', () => {
+  let botOnBot = 0;
+  for (const seed of [1, 2, 3]) {
+    const { events, botIds } = botRound(seed, 1, 3, 'easy');
+    botOnBot += events.filter((e) => e.kind === 'steal' && botIds.includes(e.thief) && botIds.includes(e.victim)).length;
+  }
+  assert.ok(botOnBot >= 1, 'no bot-on-bot steal in three rounds');
+});
+
+test('bots move no faster than a human and emote at most once per round', () => {
+  const { events, maxStep, botIds } = botRound(11, 1, 7, 'normal');
+  // A tick allows at most one queued step (budget refills by 1), so never more than STEP_PX per axis.
+  assert.ok(maxStep <= STEP_PX, `moved ${maxStep}px in one tick`);
+  for (const id of botIds) {
+    assert.ok(events.filter((e) => e.kind === 'emote' && e.player === id).length <= 1);
+  }
+});
+
+test('a raiding bot is tagged by a defending human exactly like a human thief', () => {
+  // Human (id 1) stands on their own stash; the bot raids it.
+  const g = sim(2);
+  const squad = new BotSquad([2], 'easy', () => 0);
+  const brain = squad.brains[0] as unknown as { state: string; raidBase: number; stateSince: number };
+  brain.state = 'raid';
+  brain.raidBase = 0;
+  let tagged = false;
+  for (let t = 0; t < 40 * TICK_HZ && !tagged; t++) {
+    squad.drive(g);
+    tagged = g.step().some((e) => e.kind === 'tag' && e.defender === 1 && e.thief === 2);
+  }
+  assert.ok(tagged, 'bot was never tagged');
+  assert.ok(g.players.get(2)!.frozenUntil > g.tick);
+});
+
+test('1 human + 7 bots: a full round costs well under the 66 ms tick budget', () => {
+  const t0 = performance.now();
+  botRound(5, 1, 7, 'normal');
+  const perTick = (performance.now() - t0) / (180 * TICK_HZ);
+  assert.ok(perTick < 2, `average ${perTick.toFixed(3)} ms per tick`);
+});

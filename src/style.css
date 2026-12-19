@@ -67,6 +67,14 @@ button:disabled { opacity: 0.4; cursor: default; }
 .roster li.away { opacity: 0.45; }
 .dot { width: 18px; height: 18px; border-radius: 50%; flex: none; }
 .pname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-tag {
+  font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #c8cbe0;
+  background: #3a3f5c; border-radius: 5px; padding: 2px 6px;
+}
+.bot-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.seg { display: flex; margin-left: auto; border-radius: 10px; overflow: hidden; border: 2px solid #3a3f5c; }
+.seg button { border: 0; background: transparent; padding: 7px 12px; font-size: 14px; color: var(--muted); }
+.seg button.on { background: var(--accent); color: #1b1d2b; font-weight: 700; }
 
 .play { position: fixed; inset: 0; overflow: hidden; touch-action: none; }
 .game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }

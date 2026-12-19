@@ -6,6 +6,7 @@ const SECURE = process.env.SECURE === '1';
 import type { ClientMsg, GameEvent, RosterEntry, ServerMsg, Snapshot } from '../worker/protocol';
 import { TICK_MS } from '../worker/protocol';
 import { MAP, step } from '../worker/sim';
+import { findPath } from '../worker/path';
 
 export class Bot {
   ws!: WebSocket;
@@ -98,39 +99,6 @@ export class Bot {
     this.pending.push(inp);
     this.send({ t: 'input', ...inp });
   }
-}
-
-/** BFS over walkable tiles; returns tile-centre waypoints ending at the exact target. */
-export function findPath(sx: number, sy: number, tx: number, ty: number) {
-  const t = MAP.tile;
-  const start = Math.floor(sy / t) * MAP.cols + Math.floor(sx / t);
-  const goal = Math.floor(ty / t) * MAP.cols + Math.floor(tx / t);
-  const prev = new Int32Array(MAP.cols * MAP.rows).fill(-2);
-  prev[start] = -1;
-  const q = [start];
-  // Keep a 1-tile margin from walls where possible so the 22px hitbox fits.
-  const open = (i: number) => !MAP.solid[i];
-  while (q.length) {
-    const c = q.shift()!;
-    if (c === goal) break;
-    const cx = c % MAP.cols;
-    const cy = (c / MAP.cols) | 0;
-    for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = cx + ox;
-      const ny = cy + oy;
-      if (nx < 0 || ny < 0 || nx >= MAP.cols || ny >= MAP.rows) continue;
-      const n = ny * MAP.cols + nx;
-      if (prev[n] !== -2 || !open(n)) continue;
-      prev[n] = c;
-      q.push(n);
-    }
-  }
-  if (prev[goal] === -2) return [];
-  const out: { x: number; y: number }[] = [];
-  for (let c = goal; c !== -1; c = prev[c]) out.push({ x: (c % MAP.cols) * t + t / 2, y: ((c / MAP.cols) | 0) * t + t / 2 });
-  out.reverse();
-  out[out.length - 1] = { x: tx, y: ty };
-  return out;
 }
 
 export async function createRoom(host: string): Promise<string> {

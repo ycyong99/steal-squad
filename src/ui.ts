@@ -3,12 +3,15 @@
 import {
   CODE_ALPHABET,
   CODE_LENGTH,
+  BOT_LEVELS,
   EMOTES,
+  MAX_PLAYERS,
   MIN_PLAYERS,
   NAME_MAX,
   TICK_HZ,
   TIER_VALUE,
   stashValue,
+  type BotLevel,
   type RosterEntry,
   type Score,
   type Snapshot,
@@ -144,6 +147,9 @@ function logoLines(title: string): (string | Node)[] {
 export interface LobbyCallbacks {
   onStart(): void;
   onLeave(): void;
+  onAddBot(): void;
+  onRemoveBot(): void;
+  onBotLevel(level: BotLevel): void;
 }
 
 export function renderLobby(
@@ -151,12 +157,14 @@ export function renderLobby(
   code: string,
   roster: RosterEntry[],
   myId: number,
+  botLevel: BotLevel,
   cb: LobbyCallbacks,
   notice = '',
 ): void {
   root.replaceChildren();
   const me = roster.find((p) => p.id === myId);
   const connected = roster.filter((p) => p.connected);
+  const bots = roster.filter((p) => p.isBot);
   const list = h('ul', { class: 'roster' });
   for (const p of roster) {
     list.append(
@@ -165,6 +173,7 @@ export function renderLobby(
         { class: p.connected ? '' : 'away' },
         h('span', { class: 'dot', style: `background:${PLAYER_COLOURS[p.base % PLAYER_COLOURS.length]}` }),
         h('span', { class: 'pname' }, p.name + (p.id === myId ? ' (you)' : '')),
+        p.isBot ? h('span', { class: 'bot-tag' }, 'BOT') : '',
         p.host ? h('span', { class: 'crown', title: 'Host' }, '👑') : '',
       ),
     );
@@ -185,6 +194,27 @@ export function renderLobby(
   const leave = h('button', { class: 'btn small ghost', type: 'button' }, 'Leave');
   leave.onclick = cb.onLeave;
 
+  // Bots: the host adds or removes them and sets how good they are. Others just see the setting.
+  const levelName = (l: BotLevel) => (l === 'easy' ? 'Easy' : 'Normal');
+  let botRow: HTMLElement;
+  if (me?.host) {
+    const add = h('button', { class: 'btn small', type: 'button' }, '+ Add bot');
+    add.disabled = roster.length >= MAX_PLAYERS;
+    add.onclick = cb.onAddBot;
+    const remove = h('button', { class: 'btn small ghost', type: 'button' }, '− Bot');
+    remove.disabled = bots.length === 0;
+    remove.onclick = cb.onRemoveBot;
+    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Bot skill' });
+    for (const l of BOT_LEVELS) {
+      const b = h('button', { class: l === botLevel ? 'on' : '', type: 'button', 'aria-pressed': String(l === botLevel) }, levelName(l));
+      b.onclick = () => cb.onBotLevel(l);
+      seg.append(b);
+    }
+    botRow = h('div', { class: 'bot-row' }, add, remove, seg);
+  } else {
+    botRow = bots.length ? h('div', { class: 'hint' }, `Bots: ${levelName(botLevel)}`) : h('span');
+  }
+
   let action: HTMLElement;
   if (me?.host) {
     const start = h('button', { class: 'btn primary big', type: 'button' }, 'Start round');
@@ -194,7 +224,7 @@ export function renderLobby(
       'div',
       {},
       start,
-      connected.length < MIN_PLAYERS ? h('div', { class: 'hint' }, `Need at least ${MIN_PLAYERS} players`) : '',
+      connected.length < MIN_PLAYERS ? h('div', { class: 'hint' }, `Need at least ${MIN_PLAYERS} players — add a bot`) : '',
     );
   } else {
     action = h('div', { class: 'hint' }, 'Waiting for the host to start…');
@@ -207,8 +237,9 @@ export function renderLobby(
       h('div', { class: 'label' }, 'Room code'),
       h('div', { class: 'bigcode' }, code),
       h('div', { class: 'row' }, share, leave),
-      h('div', { class: 'label' }, `Players (${roster.length}/8)`),
+      h('div', { class: 'label' }, `Players (${roster.length}/${MAX_PLAYERS})`),
       list,
+      botRow,
       h('div', { class: 'notice' }, notice),
       action,
       howToPlay(true),
