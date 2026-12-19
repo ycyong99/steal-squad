@@ -2,7 +2,7 @@
 // It plays by the same protocol as the browser client: sends only intents.
 import type { ClientMsg, GameEvent, RosterEntry, ServerMsg, Snapshot } from '../worker/protocol';
 import { TICK_MS } from '../worker/protocol';
-import { MAP } from '../worker/sim';
+import { MAP, step } from '../worker/sim';
 
 export class Bot {
   ws!: WebSocket;
@@ -16,6 +16,17 @@ export class Bot {
   target: { x: number; y: number } | null = null;
   wantInteract = false;
   private path: { x: number; y: number }[] = [];
+  private pending: { seq: number; dx: number; dy: number }[] = [];
+  /** Predicted own position (server position + unacknowledged inputs), like the browser client. */
+  pos() {
+    const me = this.me();
+    if (!me) return null;
+    let x = me.x;
+    let y = me.y;
+    this.pending = this.pending.filter((p) => p.seq > me.a);
+    for (const p of this.pending) [x, y] = step(MAP, x, y, p.dx, p.dy);
+    return { x, y };
+  }
 
   constructor(readonly host: string, readonly code: string, readonly name: string) {}
 
@@ -57,13 +68,13 @@ export class Bot {
   }
 
   goTo(x: number, y: number): void {
-    const me = this.me();
+    const me = this.pos();
     this.target = { x, y };
     this.path = me ? findPath(me.x, me.y, x, y) : [];
   }
 
   private tick(): void {
-    const me = this.me();
+    const me = this.pos();
     if (!me || this.snap?.phase !== 'playing') return;
     if (this.wantInteract) {
       this.send({ t: 'interact' });
@@ -76,7 +87,9 @@ export class Bot {
     const dy = wp.y - me.y;
     const len = Math.hypot(dx, dy) || 1;
     const k = len < 10 ? len * 10 : 100;
-    this.send({ t: 'input', seq: ++this.seq, dx: Math.round((dx / len) * k), dy: Math.round((dy / len) * k) });
+    const inp = { seq: ++this.seq, dx: Math.round((dx / len) * k), dy: Math.round((dy / len) * k) };
+    this.pending.push(inp);
+    this.send({ t: 'input', ...inp });
   }
 }
 

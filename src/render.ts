@@ -109,7 +109,9 @@ export class Renderer {
     const r = roster.find((q) => q.id === p.id);
     const col = colourOf(r?.base ?? 0);
     const away = !(p.flags & PF.Connected);
-    ctx.globalAlpha = away ? 0.35 : 1;
+    const frozen = (p.flags & PF.Frozen) !== 0;
+    const immune = !frozen && (p.flags & PF.Immune) !== 0;
+    ctx.globalAlpha = away ? 0.35 : immune && Math.floor(performance.now() / 90) % 2 === 0 ? 0.45 : 1;
 
     // Shadow.
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -135,6 +137,39 @@ export class Renderer {
     ctx.arc(p.x - 4.5, p.y - 2.5, 1.7, 0, Math.PI * 2);
     ctx.arc(p.x + 4.5, p.y - 2.5, 1.7, 0, Math.PI * 2);
     ctx.fill();
+
+    // Frozen: ice shell.
+    if (frozen) {
+      ctx.fillStyle = 'rgba(160,220,255,0.55)';
+      ctx.strokeStyle = '#d8f3ff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const rr = i % 2 === 0 ? 19 : 15;
+        ctx.lineTo(p.x + Math.cos(a) * rr, p.y + Math.sin(a) * rr);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = '14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fff';
+      ctx.fillText('❄', p.x, p.y - 20);
+    }
+
+    // Steal progress ring, visible to everyone.
+    if (p.flags & PF.Stealing) {
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 21, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffd23f';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 21, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * p.steal) / 100);
+      ctx.stroke();
+    }
 
     // Name tag.
     if (r) {

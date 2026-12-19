@@ -23,6 +23,10 @@ const PICKUP_RADIUS = 24; // px between player centre and item centre
 const STARTING_STASH: Tier[] = [Tier.Common, Tier.Common];
 const FLOOR_RESPAWN_TICKS = 2 * TICK_HZ;
 const RARE_CHANCE = 0.25;
+export const STEAL_TICKS = Math.round(1.5 * TICK_HZ); // stand still this long to steal
+export const FREEZE_TICKS = 3 * TICK_HZ; // frozen after being tagged
+const IMMUNE_TICKS = Math.round(1.5 * TICK_HZ); // can't be re-tagged right after unfreezing
+const TAG_RADIUS = 28; // px between centres
 
 interface LivePlayer {
   id: number;
@@ -33,6 +37,8 @@ interface LivePlayer {
   frozenUntil: number; // tick
   immuneUntil: number; // tick
   steal: { base: number; ticks: number } | null;
+  /** Base the carried item was stolen from (owner can tag us while we're still inside), or -1. */
+  carryFrom: number;
   q: { seq: number; dx: number; dy: number }[];
   lastQueuedSeq: number;
   budget: number; // movement steps allowed; refills 1 per tick so speed can't be cheated
@@ -77,6 +83,7 @@ export class GameSim {
         frozenUntil: 0,
         immuneUntil: 0,
         steal: null,
+        carryFrom: -1,
         q: [],
         lastQueuedSeq: 0,
         budget: 0,
@@ -105,8 +112,30 @@ export class GameSim {
   interact(pid: number): void {
     const lp = this.players.get(pid);
     if (!lp || this.isFrozen(lp)) return;
-    if (lp.carry === -1) this.tryPickup(lp);
-    else this.tryDeposit(lp);
+    if (lp.carry !== -1) return this.tryDeposit(lp);
+    if (this.canStealHere(lp) >= 0) {
+      if (!lp.steal) lp.steal = { base: this.canStealHere(lp), ticks: 0 };
+      return;
+    }
+    this.tryPickup(lp);
+  }
+
+  /** Base index this player could steal from right now, or -1. */
+  canStealHere(lp: LivePlayer): number {
+    if (lp.carry !== -1 || this.isFrozen(lp)) return -1;
+    const b = baseAt(MAP, lp.x, lp.y);
+    if (b < 0 || b === lp.base) return -1;
+    if (!this.baseOwner(b)) return -1;
+    return (this.stashes.get(b)?.length ?? 0) > 0 ? b : -1;
+  }
+
+  /** A player left mid-round: they drop what they carry and stop stealing. */
+  setDisconnected(pid: number): void {
+    const lp = this.players.get(pid);
+    if (!lp) return;
+    lp.steal = null;
+    lp.q = [];
+    this.drop(lp);
   }
 
   // ------------------------------------------------------------ simulation
@@ -115,6 +144,8 @@ export class GameSim {
   step(): GameEvent[] {
     this.tick++;
     for (const lp of this.players.values()) this.movePlayer(lp);
+    for (const lp of this.players.values()) this.advanceSteal(lp);
+    this.checkTags();
     for (const lp of this.players.values()) {
       if (this.isFrozen(lp)) continue;
       if (lp.carry === -1) this.tryPickup(lp);
@@ -141,6 +172,69 @@ export class GameSim {
     }
   }
 
+  private advanceSteal(lp: LivePlayer): void {
+    const st = lp.steal;
+    if (!st) return;
+    // Moving, leaving the base, or getting frozen cancels the steal.
+    if (lp.moved || this.isFrozen(lp) || baseAt(MAP, lp.x, lp.y) !== st.base || lp.carry !== -1) {
+      lp.steal = null;
+      return;
+    }
+    const stash = this.stashes.get(st.base);
+    if (!stash || stash.length === 0) {
+      lp.steal = null;
+      return;
+    }
+    st.ticks++;
+    if (st.ticks < STEAL_TICKS) return;
+    const tier = stash.pop()!;
+    lp.carry = tier;
+    lp.carryFrom = st.base;
+    lp.steal = null;
+    this.events.push({ kind: 'steal', thief: lp.id, victim: this.baseOwner(st.base)?.id ?? -1, tier });
+  }
+
+  /**
+   * A defender standing in their own base tags any intruder they touch who is
+   * mid-steal on their stash, or still inside carrying loot stolen from it.
+   */
+  private checkTags(): void {
+    for (const d of this.players.values()) {
+      if (this.isFrozen(d)) continue;
+      const home = MAP.bases[d.base].rect;
+      if (!inRect(home, d.x, d.y)) continue;
+      for (const t of this.players.values()) {
+        if (t === d || this.isFrozen(t) || t.immuneUntil > this.tick) continue;
+        if (!inRect(home, t.x, t.y)) continue;
+        const stealingHere = t.steal?.base === d.base;
+        const escaping = t.carry !== -1 && t.carryFrom === d.base;
+        if (!stealingHere && !escaping) continue;
+        if ((t.x - d.x) ** 2 + (t.y - d.y) ** 2 > TAG_RADIUS * TAG_RADIUS) continue;
+        t.steal = null;
+        this.drop(t);
+        t.frozenUntil = this.tick + FREEZE_TICKS;
+        t.immuneUntil = t.frozenUntil + IMMUNE_TICKS;
+        this.events.push({ kind: 'tag', defender: d.id, thief: t.id });
+      }
+    }
+  }
+
+  /** Drop the carried item on the spot. The dropper can't grab it straight back. */
+  private drop(lp: LivePlayer): void {
+    if (lp.carry === -1) return;
+    const id = this.nextItemId++;
+    this.items.set(id, {
+      id,
+      x: lp.x,
+      y: lp.y,
+      t: lp.carry,
+      blockedFor: lp.id,
+      blockedUntil: this.tick + FREEZE_TICKS + IMMUNE_TICKS,
+    });
+    lp.carry = -1;
+    lp.carryFrom = -1;
+  }
+
   private tryPickup(lp: LivePlayer): void {
     let best: FloorItem | null = null;
     let bestD = PICKUP_RADIUS * PICKUP_RADIUS;
@@ -155,6 +249,7 @@ export class GameSim {
     if (!best) return;
     this.items.delete(best.id);
     lp.carry = best.t;
+    lp.carryFrom = -1;
     this.events.push({ kind: 'pickup', player: lp.id, tier: best.t });
   }
 
@@ -164,6 +259,7 @@ export class GameSim {
     const tier = lp.carry;
     this.stashes.get(lp.base)!.push(tier);
     lp.carry = -1;
+    lp.carryFrom = -1;
     this.events.push({ kind: 'deposit', player: lp.id, tier });
   }
 
@@ -235,7 +331,8 @@ export class GameSim {
       if (lp.steal) f |= PF.Stealing;
       if (connected.has(lp.id)) f |= PF.Connected;
       if (lp.immuneUntil > this.tick) f |= PF.Immune;
-      players.push({ i: lp.id, x: lp.x, y: lp.y, f, c: lp.carry, s: 0, a: lp.ack });
+      const s = lp.steal ? Math.round((lp.steal.ticks / STEAL_TICKS) * 100) : 0;
+      players.push({ i: lp.id, x: lp.x, y: lp.y, f, c: lp.carry, s, a: lp.ack });
     }
     const items: SnapItem[] = [];
     for (const it of this.items.values()) items.push({ i: it.id, x: it.x, y: it.y, t: it.t });

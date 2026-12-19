@@ -161,6 +161,8 @@ function openPlay(s: Session): void {
   const frame = () => {
     if (s.play !== play) return;
     renderer.draw(game, s.roster);
+    const myBase = s.roster.find((r) => r.id === s.myId)?.base ?? -1;
+    play.hud.setAction(game.action(myBase));
     play.raf = requestAnimationFrame(frame);
   };
   play.raf = requestAnimationFrame(frame);

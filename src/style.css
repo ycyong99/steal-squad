@@ -83,3 +83,9 @@ button:disabled { opacity: 0.4; cursor: default; }
 .sb-row.away { opacity: 0.45; }
 .sb-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-score { font-variant-numeric: tabular-nums; font-weight: 800; }
+.hint-bar {
+  position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%);
+  background: rgba(17,18,27,0.8); padding: 8px 14px; border-radius: 999px; font-weight: 700;
+  opacity: 0; transition: opacity 0.15s; white-space: nowrap;
+}
+.hint-bar.show { opacity: 1; }

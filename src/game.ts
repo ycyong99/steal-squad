@@ -2,7 +2,7 @@
 // and prediction + reconciliation of the local player's own movement.
 
 import { PF, TICK_MS, type ClientMsg, type SnapPlayer, type Snapshot } from '../worker/protocol';
-import { MAP, step } from '../worker/sim';
+import { MAP, baseAt, step } from '../worker/sim';
 import type { Input } from './input';
 
 /** How far behind "now" remote entities are drawn, so there are two snapshots to blend. */
@@ -114,6 +114,20 @@ export class ClientGame {
       [this.pred.x, this.pred.y] = step(MAP, this.pred.x, this.pred.y, dx, dy);
     }
     this.send({ t: 'input', seq, dx, dy });
+  }
+
+  /** What the interact button would do right now (for the button label), or null. */
+  action(myBase: number): 'steal' | 'stealing' | 'frozen' | null {
+    const s = this.latest;
+    const me = this.me();
+    if (!s || !me || s.phase !== 'playing') return null;
+    if (me.f & PF.Frozen) return 'frozen';
+    if (me.f & PF.Stealing) return 'stealing';
+    if (me.c !== -1) return null;
+    const b = baseAt(MAP, me.x, me.y);
+    if (b < 0 || b === myBase) return null;
+    const st = s.stashes.find((q) => q.b === b);
+    return st && st.t.length > 0 ? 'steal' : null;
   }
 
   /** Local player's position for drawing (smooth between 15 Hz prediction steps). */

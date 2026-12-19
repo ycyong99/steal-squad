@@ -243,6 +243,7 @@ export class GameRoom extends DurableObject<Env> {
     const room = this.room;
     if (room && att) {
       const stillHere = this.socketsFor(att.pid).some((s) => s !== ws);
+      if (!stillHere && this.game && room.phase !== 'lobby') this.game.setDisconnected(att.pid);
       if (!stillHere && room.phase === 'lobby') {
         room.players = room.players.filter((p) => p.id !== att.pid);
         await this.save();

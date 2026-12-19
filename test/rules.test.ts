@@ -64,3 +64,96 @@ test('server ignores out-of-order inputs and caps speed', () => {
   g.step();
   assert.ok(p.x - x0 <= 10, `moved ${p.x - x0}px in one tick`);
 });
+
+import { FREEZE_TICKS, STEAL_TICKS } from '../worker/game';
+
+function putInBase(g: GameSim, pid: number, base: number, ox = 0, oy = 0) {
+  const p = g.players.get(pid)!;
+  p.x = MAP.bases[base].cx + ox;
+  p.y = MAP.bases[base].cy + oy;
+  return p;
+}
+
+test('steal takes 1.5 s standing still and takes the most recent stash item', () => {
+  const g = sim();
+  g.stashes.get(1)!.push(Tier.Rare); // victim (player 2, base 1) top item
+  const thief = putInBase(g, 1, 1, 40, 0); // away from the victim's spawn point
+  putInBase(g, 2, 0); // victim is elsewhere
+  g.interact(1);
+  for (let i = 0; i < STEAL_TICKS - 1; i++) g.step();
+  assert.equal(thief.carry, -1, 'not yet');
+  const ev = g.step();
+  assert.equal(thief.carry, Tier.Rare);
+  assert.ok(ev.some((e) => e.kind === 'steal' && e.thief === 1 && e.victim === 2));
+  assert.deepEqual(g.stashes.get(1), [Tier.Common, Tier.Common]);
+});
+
+test('moving cancels a steal', () => {
+  const g = sim();
+  const thief = putInBase(g, 1, 1, 40, 0);
+  putInBase(g, 2, 0);
+  g.interact(1);
+  for (let i = 0; i < 10; i++) g.step();
+  g.queueInput(1, 1, 0, 100);
+  g.step();
+  for (let i = 0; i < STEAL_TICKS; i++) g.step();
+  assert.equal(thief.carry, -1);
+  assert.equal(g.stashes.get(1)!.length, 2);
+});
+
+test('defender in own base tags a thief mid-steal: freeze 3 s, steal cancelled', () => {
+  const g = sim();
+  const thief = putInBase(g, 1, 1, 40, 0);
+  putInBase(g, 2, 1, 70, 0); // defender far enough not to touch yet
+  g.interact(1);
+  g.step();
+  const def = g.players.get(2)!;
+  def.x = thief.x + 20; // touch
+  const ev = g.step();
+  assert.ok(ev.some((e) => e.kind === 'tag' && e.defender === 2 && e.thief === 1));
+  assert.ok(g.isFrozen(thief));
+  for (let i = 0; i < STEAL_TICKS + 5; i++) g.step();
+  assert.equal(thief.carry, -1);
+  // Frozen: inputs do not move the thief.
+  const x = thief.x;
+  g.queueInput(1, 99, 100, 0);
+  g.step();
+  assert.equal(thief.x, x);
+  for (let i = 0; i < FREEZE_TICKS; i++) g.step();
+  assert.ok(!g.isFrozen(thief));
+});
+
+test('tagged thief carrying stolen loot drops it; defender can recover it', () => {
+  const g = sim();
+  const thief = putInBase(g, 1, 1, 40, 0);
+  putInBase(g, 2, 0);
+  g.interact(1);
+  for (let i = 0; i < STEAL_TICKS; i++) g.step();
+  assert.notEqual(thief.carry, -1);
+  const def = putInBase(g, 2, 1, 60, 0);
+  def.x = thief.x + 26; // touching, but outside pickup range of the drop
+  g.step();
+  assert.equal(thief.carry, -1);
+  assert.ok(g.isFrozen(thief));
+  const dropped = [...g.items.values()].find((it) => it.x === thief.x && it.y === thief.y);
+  assert.ok(dropped, 'item dropped on the spot');
+  // Thief is frozen and blocked from re-grabbing; the defender walks over it.
+  def.x = thief.x;
+  g.step(); // pick up
+  g.step(); // deposit (still in own base)
+  assert.equal(g.stashes.get(1)!.length, 2);
+  assert.equal(thief.carry, -1);
+});
+
+test('only the base owner can tag, and only inside their own base', () => {
+  const g = sim(3);
+  const thief = putInBase(g, 1, 1, 40, 0);
+  putInBase(g, 2, 0);
+  const other = g.players.get(3)!;
+  g.interact(1);
+  g.step();
+  other.x = thief.x + 10;
+  other.y = thief.y;
+  const ev = g.step();
+  assert.ok(!ev.some((e) => e.kind === 'tag'));
+});

@@ -195,9 +195,27 @@ export function renderMessage(root: HTMLElement, text: string): void {
 export class Hud {
   private board = h('div', { class: 'scoreboard' });
   private lastBoardKey = '';
+  private hint = h('div', { class: 'hint-bar' });
+  private lastAction: string | null = '';
 
   constructor(readonly root: HTMLElement) {
-    root.append(this.board);
+    root.append(this.board, this.hint);
+  }
+
+  /** Context hint for keyboard players (the touch button arrives with the mobile layout). */
+  setAction(action: 'steal' | 'stealing' | 'frozen' | null): void {
+    if (action === this.lastAction) return;
+    this.lastAction = action;
+    const text =
+      action === 'steal'
+        ? 'Press SPACE to steal — then stand still!'
+        : action === 'stealing'
+          ? 'Stealing… don\'t move!'
+          : action === 'frozen'
+            ? 'Tagged! Frozen…'
+            : '';
+    this.hint.textContent = text;
+    this.hint.classList.toggle('show', text !== '');
   }
 
   /** Called on every snapshot; only touches the DOM when something changed. */
