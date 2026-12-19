@@ -141,7 +141,7 @@ Performance, measured in headless Chromium with a Pixel 7 profile, 1 human + 7 b
 
 The mask resolution (`DARK_RES`) was tested from 1/16 to 1/2. It made no measurable difference: the cost was the number of screen pixels the scaled mask covers, so the fix was to cover fewer pixels.
 
-Limits of this measurement: headless Chromium draws canvas on the CPU, while phone browsers draw it on the GPU, so the absolute numbers are pessimistic. **60 fps on a real mid-range Android phone has not been measured.** If a phone drops frames during lights out, the next things to cut are the stash glow sprites, then the 1.5-second fade-in.
+Limits of this measurement: headless Chromium draws canvas on the CPU, while phone browsers draw it on the GPU, so the absolute numbers are pessimistic. On a real Android phone with Chrome (19-Dec-2026), a tester reported lights out as smooth. The frame rate was not measured with a counter, so 60 fps is not confirmed. If a phone drops frames during lights out, the next things to cut are the stash glow sprites, then the 1.5-second fade-in.
 
 ### Music
 
@@ -183,7 +183,7 @@ Checked in headless Chromium against `wrangler dev` with 70-second rounds:
 | After the buzzer | Music stopped |
 | Audio requests blocked | No music, round completed, no page errors |
 
-**The music has not been listened to by a person yet.** The checks above prove timing and levels, not that the music sounds good.
+On a real Android phone with Chrome (19-Dec-2026), a tester heard the music play and change level during the round. iOS Safari has not been tested.
 
 ### Series (best of 3)
 

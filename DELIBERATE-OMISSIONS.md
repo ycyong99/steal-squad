@@ -11,13 +11,13 @@ Points where the v2 brief (bots, best of three, lights out, music) was not follo
 | Bots have three states: SEEK, BANK, RAID | Three states plus one reflex: a bot standing in its own base chases a thief who is stealing there. | Without it, bots never tag, and a human can empty a bot's stash with no risk. The reflex only runs while the bot is already inside its own base. It is not a separate "guard" state, so bots do not camp at home. |
 | `difficulty` per bot | One difficulty per room (Easy / Normal), set by the host | Simpler lobby on a phone: one segmented control instead of one per bot. Trade-off: a mix of Easy and Normal bots in one room is not possible. `BotBrain` already takes a level per bot, so adding it needs changes in the lobby UI, the protocol and `BotSquad`, not in the bot logic. |
 
-## Not verified
+## Device testing
 
 | Item | Status |
 |---|---|
-| 60 fps during lights out on a real mid-range Android phone | Not measured. Only headless Chromium with a Pixel 7 profile and 4× CPU slowdown was measured (33 fps before, 24 fps during lights out). Headless Chromium draws canvas on the CPU; phones use the GPU, so real numbers should be higher. If a phone drops frames, cut the stash glow sprites first, then the 1.5-second fade-in (`src/render.ts`). |
-| How the music sounds | Not listened to. Timing, gains, crossfades, ducking, mute, autoplay and background-tab behaviour were checked by script. Whether the loops sound good to 10–12-year-olds was not. Replace them as described in `assets/audio/README.md` if necessary. |
-| Music on iOS Safari | Not tested. Safari gets the `.m4a` files. The unlock runs on `touchend` and `click` as well as `pointerup`, which is what iOS needs, but this was not checked on a device. |
+| Lights out on a real Android phone | Tested on 19-Dec-2026 with Chrome. The tester reported it as smooth. The frame rate was not measured with a counter, so 60 fps is not confirmed. In headless Chromium with a Pixel 7 profile and 4× CPU slowdown: 33 fps before and 24 fps during lights out. If a phone drops frames, cut the stash glow sprites first, then the 1.5-second fade-in (`src/render.ts`). |
+| Music on a real Android phone | Tested on 19-Dec-2026 with Chrome. The music played and changed level during the round. Timing, gains, crossfades, ducking, mute, autoplay and background-tab behaviour were also checked by script. To replace the loops, see `assets/audio/README.md`. |
+| Music and lights out on iOS Safari | Not tested. Safari gets the `.m4a` files. The unlock runs on `touchend` and `click` as well as `pointerup`, which is what iOS needs, but this was not checked on a device. |
 
 ## Left out on purpose
 
