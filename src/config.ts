@@ -4,6 +4,8 @@
 // worker/protocol.ts. The map layout itself is worker/map.json.
 // ============================================================================
 
+import { TIER_VALUE } from '../worker/protocol';
+
 /** Shown on the menu and in the browser tab. */
 export const GAME_TITLE = 'Steal Squad';
 
@@ -52,3 +54,16 @@ export const MAP_COLOURS = {
 
 /** Big announcement at the 60-second mark. */
 export const LAST_ITEMS_TEXT = 'LAST ITEMS!';
+
+/**
+ * "How to play" card on the opening screen and in the lobby.
+ * Each entry is [icon, text]. Keep it short: players read it while waiting.
+ */
+export const HOW_TO_PLAY: [string, string][] = [
+  ['🕹️', 'Move: drag your thumb anywhere on the screen (keyboard: WASD or arrow keys).'],
+  ['🪙', `Walk over loot to pick it up: ${ITEM_NAMES[0]} ${TIER_VALUE[0]} pt, ${ITEM_NAMES[1]} ${TIER_VALUE[1]} pts. You carry one at a time.`],
+  ['🏠', 'Walk into your own base to bank it in your stash.'],
+  ['🦹', "In someone else's base, press STEAL and stand still 1.5 s to take their top item."],
+  ['✋', 'Thief in your base? Touch them to freeze them for 3 s and make them drop it.'],
+  ['⭐', `Last 60 s: ${ITEM_NAMES[2]}s (${TIER_VALUE[2]} pts) appear. Most points in your stash at the end wins!`],
+];

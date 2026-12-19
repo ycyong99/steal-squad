@@ -177,3 +177,11 @@ button:disabled { opacity: 0.4; cursor: default; }
   text-shadow: 5px 5px 0 #1b1d2b; animation: pulse 0.4s infinite;
 }
 .flash-sub { font-size: 20px; font-weight: 800; color: #fff; text-shadow: 2px 2px 0 #1b1d2b; }
+
+/* ---- how to play ---- */
+.howto { background: var(--panel); border-radius: 12px; padding: 10px 12px; flex: none; }
+.howto summary { font-weight: 800; color: var(--accent); cursor: pointer; list-style-position: inside; }
+.howto ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.howto li { display: flex; gap: 8px; font-size: 14px; line-height: 1.3; }
+.howto .ico { flex: none; width: 22px; text-align: center; }
+.screen > * { flex-shrink: 0; }

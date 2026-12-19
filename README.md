@@ -164,6 +164,7 @@ All personalisation is in `src/config.ts`:
 | `MAP_LABELS` | Text for the label anchors in `map.json` |
 | `MAP_COLOURS` | Floor, wall and label colours |
 | `LAST_ITEMS_TEXT` | Text of the 60-second flash |
+| `HOW_TO_PLAY` | The short "How to play" card on the opening screen (open on a first visit, remembered when closed) and in the lobby (always open) |
 
 Point values (1 / 3 / 8), timings and limits are game rules. They are in `worker/protocol.ts` and `worker/game.ts`, because the server must use the same values.
 

@@ -13,7 +13,7 @@ import {
   type Score,
   type Snapshot,
 } from '../worker/protocol';
-import { GAME_TITLE, ITEM_NAMES, LAST_ITEMS_TEXT, PLAYER_COLOURS } from './config';
+import { GAME_TITLE, HOW_TO_PLAY, ITEM_NAMES, LAST_ITEMS_TEXT, PLAYER_COLOURS } from './config';
 
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -30,6 +30,23 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 }
 
 const NAME_KEY = 'steal-squad:name';
+const HOWTO_KEY = 'steal-squad:howto-closed';
+
+/**
+ * Short rules card. On the menu it is open on a first visit and remembers if
+ * the player closes it; in the lobby it is always open (players are waiting).
+ */
+function howToPlay(alwaysOpen: boolean): HTMLDetailsElement {
+  const d = h(
+    'details',
+    { class: 'howto' },
+    h('summary', {}, 'How to play'),
+    h('ul', {}, ...HOW_TO_PLAY.map(([icon, text]) => h('li', {}, h('span', { class: 'ico' }, icon), h('span', {}, text)))),
+  );
+  d.open = alwaysOpen || localStorage.getItem(HOWTO_KEY) !== '1';
+  if (!alwaysOpen) d.addEventListener('toggle', () => localStorage.setItem(HOWTO_KEY, d.open ? '0' : '1'));
+  return d;
+}
 
 export interface MenuCallbacks {
   onCreate(name: string): void;
@@ -105,6 +122,7 @@ export function renderMenu(root: HTMLElement, cb: MenuCallbacks, presetCode: str
       'div',
       { class: 'screen menu' },
       h('h1', { class: 'logo' }, ...logoLines(GAME_TITLE)),
+      howToPlay(false),
       h('label', { class: 'label' }, 'Your name'),
       nameInput,
       err,
@@ -193,6 +211,7 @@ export function renderLobby(
       list,
       h('div', { class: 'notice' }, notice),
       action,
+      howToPlay(true),
     ),
   );
 }
