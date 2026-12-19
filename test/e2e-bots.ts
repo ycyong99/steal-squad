@@ -89,18 +89,22 @@ if (end?.kind === 'roundEnd') {
   check(bots.every((b) => end.scores.some((s) => s.id === b.id)), 'results include bots');
 } else check(false, 'round ended');
 
-// Back to the lobby, fill it with bots, then a new human joins and replaces one.
-human.send({ t: 'playAgain' });
+human.close();
+
+// The series continues after one round, so use a fresh room's lobby: fill it
+// with bots, then a new human joins and replaces one.
+const code2 = await createRoom(host);
+const host2 = new Bot(host, code2, 'Kid');
+await host2.connect();
+for (let i = 0; i < MAX_PLAYERS; i++) host2.send({ t: 'addBot' });
 await sleep(400);
-for (let i = 0; i < MAX_PLAYERS; i++) human.send({ t: 'addBot' });
-await sleep(400);
-check(human.roster.length === MAX_PLAYERS, `lobby full: ${human.roster.length} players`);
-const late = new Bot(host, code, 'Cousin');
+check(host2.roster.length === MAX_PLAYERS, `lobby full: ${host2.roster.length} players`);
+const late = new Bot(host, code2, 'Cousin');
 await late.connect();
 await sleep(300);
 check(late.roster.length === MAX_PLAYERS && late.roster.filter((r) => r.isBot).length === MAX_PLAYERS - 2, 'late human replaced a bot');
 
 late.close();
-human.close();
+host2.close();
 console.log(fail ? 'FAIL' : 'PASS');
 process.exit(fail ? 1 : 0);
