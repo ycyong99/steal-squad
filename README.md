@@ -49,7 +49,7 @@ This builds the client into `dist/` and serves everything from `wrangler dev` on
 npx wrangler dev --port 8787 --var ROUND_SECONDS:30
 ```
 
-`ROUND_SECONDS` is a local test override only. It is not set in `wrangler.jsonc`, so deployed rounds are always 4 minutes. With a round shorter than 2 minutes, the "last items" moment moves to the half-way point.
+`ROUND_SECONDS` is a local test override only. It is not set in `wrangler.jsonc`, so deployed rounds are always 3 minutes. With a round shorter than 2 minutes, the "last items" moment moves to the half-way point.
 
 ---
 
@@ -98,15 +98,16 @@ Notes:
 
 | Step | What happens |
 |---|---|
-| Lobby | The host creates a room and shares the code or link. 2–8 players join. The host presses **Start round**. |
-| Countdown | 3 seconds. |
-| Round | 4 minutes. |
+| Lobby | The host creates a room and shares the code or link. 2–8 players join (bots count). The host presses **Start match**. |
+| Match | Best of 3 rounds (see "Series" below). |
+| Countdown | 3 seconds before each round. |
+| Round | 3 minutes. |
 | Loot | Coins (1 pt) and Gems (3 pts) appear in the open areas. Walk over one to pick it up. You carry one item at a time. Everyone sees what you carry. |
 | Deposit | Walk into your own base while carrying. The item goes onto your stash. |
 | Steal | Stand inside another player's base with empty hands and press **STEAL** (Space / E on a keyboard). Stand still for 1.5 seconds. You take the top (most recently deposited) item of their stash. Moving cancels the steal. |
 | Tag | Stand inside your own base and touch a thief. A thief who is mid-steal, or still inside with your item, drops the item and is frozen for 3 seconds. |
 | Last 60 seconds | "LAST ITEMS!" flashes. Golden Stars (8 pts) appear. A second, smaller wave appears at 30 seconds. |
-| End | Score = value in your stash at zero. Items still carried count for nobody. Ties are shared. The host presses **Play again** to go back to the lobby. |
+| End of a round | Score = value in your stash at zero. Items still carried count for nobody. The highest score wins the round; ties are shared. |
 
 Controls:
 
@@ -114,6 +115,21 @@ Controls:
 |---|---|---|
 | Keyboard | WASD or arrow keys | Space, E or Enter |
 | Touch | Put a thumb anywhere on the screen and drag (floating thumbstick) | Round button at the bottom right |
+
+### Series (best of 3)
+
+| Item | Rule |
+|---|---|
+| Series point | 1 point for each round won. A tied round gives 1 point to each tied player. |
+| Early finish | The series ends after round 2 if one player alone has 2 points (2–0). |
+| Round 3 | Played if no one player has 2 points after round 2: 1–1, a three-way split, or two players tied on 2. |
+| Series winner | Most series points after the last round played. A tie is a shared win. |
+| Between rounds | 20-second intermission: last round's stash scores, the series tally (★ = round won) and a **READY** button. The next round starts when every connected human is ready (bots are always ready), or after 20 seconds. |
+| Fresh start | Every round starts from the same state: stashes back to 2 Coins, new floor loot, everyone at their base. Only series points carry over. |
+| Joining mid-series | A player who joins during a countdown, round or intermission watches (the camera follows the leader) and plays from the next round with 0 series points. |
+| After the series | The final screen shows the series winner. The host presses **NEW MATCH** to go back to the lobby. |
+
+A whole series takes about 10 minutes: 3 × (3 s + 3 min) plus up to 2 × 20 s.
 
 ### Bots
 
@@ -205,6 +221,7 @@ worker/
   inline.ts      Alternative entry for deploy:inline (page bundled in the script)
   GameRoom.ts    Durable Object: one per room code; sockets, lobby, phases, tick loop
   game.ts        Pure game rules for one round (movement, loot, steal, tag, scores)
+  match.ts       Best-of-three series (MatchState): round count, series points, ready set; creates each round's GameSim
   bots.ts        Server-side bot players (SEEK / BANK / RAID), stepped in the room's tick
   path.ts        Grid pathfinding (BFS over the tilemap) for bots and test bots
   sim.ts         Shared map parsing, movement and wall collision (server AND client)
@@ -216,7 +233,7 @@ src/
   game.ts        Client game state: snapshot buffer, interpolation, prediction
   render.ts      Canvas draw loop and camera
   input.ts       Keyboard and touch thumbstick
-  ui.ts          Menus, HUD, scoreboard, emotes, timer, results
+  ui.ts          Menus, HUD, scoreboard, emotes, timer, intermission and series screens
   audio.ts       Synthesised sound effects (no audio files)
   config.ts      Personalisation
 scripts/
@@ -237,7 +254,7 @@ test/
 
 ### Server authority
 
-The client sends intents only: a movement direction, "interact", an emote id, "start", "play again". The Durable Object decides every outcome: positions, pickups, steals, tags, scores and the timer. The server ignores client positions; there are none in the protocol.
+The client sends intents only: a movement direction, "interact", an emote id, "start", "ready", "new match", and (host, lobby) bot controls. The Durable Object decides every outcome: positions, pickups, steals, tags, scores and the timer. The server ignores client positions; there are none in the protocol.
 
 Movement anti-cheat: each input message moves a player by at most one step. Each player gets one movement step per server tick, with a small reserve of 3 to absorb network jitter. A client that sends inputs faster does not move faster.
 
@@ -245,7 +262,7 @@ Movement anti-cheat: each input message moves a player by at most one step. Each
 
 | Item | Value |
 |---|---|
-| Server simulation | 15 Hz (`setInterval` in the Durable Object, during countdown and round only) |
+| Server simulation | 15 Hz (`setInterval` in the Durable Object, during countdown, round and intermission only; the intermission sends one snapshot per second) |
 | Snapshots | 15 Hz, JSON, integer positions, player flags as a bitfield, short keys |
 | Client render | `requestAnimationFrame` (60 fps on most devices) |
 | Other players | Drawn 110 ms in the past, interpolated between the two snapshots around that time |
@@ -259,13 +276,17 @@ Defined in `worker/protocol.ts` as discriminated unions on the field `t`.
 
 | Direction | Messages |
 |---|---|
-| Client → server | `join`, `input`, `interact`, `emote`, `startRound`, `playAgain` |
-| Server → client | `joined`, `roster`, `snapshot`, `event`, `error` |
+| Client → server | `join`, `input`, `interact`, `emote`, `startRound`, `ready`, `newMatch`, `addBot`, `removeBot`, `botLevel` |
+| Server → client | `joined`, `roster`, `match`, `snapshot`, `event`, `error` |
+
+Phases (`snapshot.phase`): `lobby` → `countdown` → `playing` → `intermission` → `countdown` → … → `seriesEnd` → `lobby`. The brief's `round` phase is `playing` here. The last round goes straight to `seriesEnd`. The `match` message carries the series state (round number, series points, last round's scores, who is ready, series winners). It is sent when that state changes.
+
+The series logic is in `worker/match.ts` (`MatchState`). It wraps the round: it makes a new `GameSim` for each round and records the result. The per-round rules in `worker/game.ts` and the tick in `GameRoom.ts` know nothing about series.
 
 Differences from the original brief:
 
 - `roster` (names, bases, host, connected) is sent only when it changes, so names are not repeated 15 times a second.
-- `playAgain` is a separate host message for "results → lobby".
+- `newMatch` is a separate host message for "series over → lobby".
 - `join` has an optional `rejoinToken`, so a player who drops can return to the same base during a round.
 - `event` kinds also include `pickup`, `lastItems`, `roundStart` and `emote`.
 
@@ -274,7 +295,7 @@ Differences from the original brief:
 - `POST /api/rooms` makes a 4-letter code on the server from `BCDFGHJKLMNPQRSTVWXZ` (no vowels, so no O / I; no digits, so no 0 / 1). The Worker asks that code's Durable Object to claim it and retries if the code is in use.
 - `idFromName(code)` maps the code to its Durable Object.
 - A `join` for a code that was never created is refused, so a typing mistake does not make an empty room.
-- WebSocket Hibernation API: the object accepts sockets with `ctx.acceptWebSocket`. In the lobby and on the results screen there is no timer, so an idle room can be evicted from memory and costs nothing. The roster is in Durable Object storage and on each socket's attachment, so it survives eviction. Keepalive pings are answered by `setWebSocketAutoResponse`, which does not wake the object.
+- WebSocket Hibernation API: the object accepts sockets with `ctx.acceptWebSocket`. In the lobby and on the series-end screen there is no timer, so an idle room can be evicted from memory and costs nothing. The roster is in Durable Object storage and on each socket's attachment, so it survives eviction. Keepalive pings are answered by `setWebSocketAutoResponse`, which does not wake the object.
 - When the last socket closes, the object sets a storage alarm for 10 minutes. If no socket is connected when the alarm runs, it deletes all its storage. The code is then free again.
 
 ### Why plain Canvas 2D and not KAPLAY
@@ -301,7 +322,20 @@ npm run dev
 npm run test:e2e
 ```
 
-End-to-end tests with headless bots against the local server: loot and deposit, steal and tag, and a full round (countdown, legendary wave, results, final scores equal stash values, carried items not counted). Set `BOTS=8` for an 8-player round.
+End-to-end tests with headless bots against the local server: loot and deposit, steal and tag, and a full round (countdown, legendary wave, round end, final scores equal stash values, carried items not counted). Set `BOTS=8` for an 8-player round.
+
+`test/e2e-series.ts` plays a whole series. Start the server with 10-second rounds first: `npx wrangler dev --port 8787 --var ROUND_SECONDS:10`. Run it twice:
+
+- Default: 2 humans + 2 bots. Usually ends 2–0 or goes to round 3.
+- `BOTS=0`: idle humans tie every round. This forces round 3 and a shared win.
+
+It checks:
+- the stash reset and spawn positions at every round start;
+- that a mid-series joiner spectates, then plays from 0 points;
+- that the tally equals the round results;
+- READY: the next round starts at once when all are ready, otherwise after 20 s;
+- the series end;
+- that only the host can start a new match.
 
 `test/e2e-bots.ts`: 1 headless human + 3 server-side Easy bots play a full round. The test checks:
 - only the host can add bots;
@@ -343,7 +377,8 @@ Points where the brief was open, and the choice made:
 | Deposit | Automatic when you enter your own base. Interact also deposits. | As in the brief. |
 | After a tag | The thief cannot pick up the dropped item until 1.5 s after the freeze ends, and cannot be tagged again for 1.5 s after the freeze ends. | Stops tag-lock and instant re-grab. |
 | Legendary items | 2–5 (depends on player count) at the 60-second mark, plus 1–3 more at 30 seconds. | Keeps the comeback mechanic alive until the end. |
-| Late joiners | Can join in the lobby and on the results screen. Refused during countdown and round; the client says "Try again when it ends". | Simplest correct option. |
+| Late joiners | Can join at any time if a base is free. During a series they watch until the next round and start on 0 series points. | Required by the series brief. |
+| Away players in a series | A player who drops stays in the series. Their base is in the next round (inert until they rejoin) and they keep their series points. | Dropping on a phone is common; losing a 2-point lead to a network blip would feel unfair. |
 | Player leaves mid-round | Their base and stash stay (others can still steal from them). Their carried item drops. They can rejoin within the round from the same browser tab. | |
 
 ---
@@ -354,7 +389,7 @@ Points where the brief was open, and the choice made:
 |---|---|
 | No name word filter | Names can contain any letters. Rooms are private and invite-only, so exposure is limited to people who have the code. A word list can be added in `cleanName()` in `worker/protocol.ts`. |
 | No rate limit on room creation | A script could create many rooms. Each one costs a little storage for 10 minutes. Cloudflare rate-limiting rules can be added in front of `/api/rooms` if necessary. |
-| No mid-round join | A late player waits for the scoreboard. |
+| No mid-round play | A late joiner watches the rest of the current round. Putting them into a running round would mean a new base, stash and fairness rules in the middle of play. |
 | Movement inputs are not "replayed" for remote players | Other players are drawn 110 ms in the past (standard entity interpolation). Tags are decided at the server's current positions. On slow mobile networks a tag can feel slightly late. Lag compensation was not added. |
 | No player-player collision | Players pass through each other. Bodies blocking doorways would add a physics problem and make tags ambiguous. |
 | JSON snapshots, not binary | Largest snapshot measured in an 8-player round: 1,381 bytes (about 21 KB/s per client at 15 Hz). Small enough; binary encoding was not worth the extra code. |

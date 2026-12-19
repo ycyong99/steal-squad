@@ -6,24 +6,27 @@ import {
   MIN_PLAYERS,
   COUNTDOWN_SECONDS,
   EMOTES,
+  INTERMISSION_SECONDS,
   LAST_ITEMS_SECONDS,
   ROUND_SECONDS,
+  SERIES_ROUNDS,
   TICK_HZ,
   TICK_MS,
   cleanName,
   BOT_LEVELS,
   type BotLevel,
-  type Score,
   type ClientMsg,
   type ErrorCode,
   type GameEvent,
+  type MatchInfo,
   type Phase,
   type RosterEntry,
   type ServerMsg,
   type Snapshot,
 } from './protocol';
-import { GameSim } from './game';
-import { BOT_NAMES, BotSquad } from './bots';
+import type { GameSim } from './game';
+import { BOT_NAMES } from './bots';
+import { MatchState, type MatchRecord } from './match';
 import { BASE_ORDER, MAP } from './sim';
 
 /** Room is wiped after this long with no connected sockets. */
@@ -42,6 +45,7 @@ interface PlayerInfo {
   base: number;
   order: number; // join order; earliest connected player is host
   bot?: boolean; // server-side bot: no socket, never host
+  spectating?: boolean; // joined mid-series; plays from the next round
 }
 
 /** Persisted room record (small; written only on roster / phase changes). */
@@ -51,14 +55,14 @@ interface RoomRecord {
   nextOrder: number;
   phase: Phase;
   players: PlayerInfo[];
-  results: Score[] | null;
+  match: MatchRecord | null; // kept so a finished series survives hibernation
   botLevel?: BotLevel; // default 'easy'
 }
 
 export class GameRoom extends DurableObject<Env> {
   private room: RoomRecord | null = null;
-  private game: GameSim | null = null;
-  private squad: BotSquad | null = null;
+  /** The series in progress (or just finished). Owns the current round's GameSim. */
+  private match: MatchState | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Ticks left in the current countdown or round. */
   private timeLeft = 0;
@@ -72,9 +76,12 @@ export class GameRoom extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(async () => {
       this.room = (await ctx.storage.get<RoomRecord>('room')) ?? null;
-      if (this.room && (this.room.phase === 'countdown' || this.room.phase === 'playing')) {
-        // The in-memory game does not survive an eviction; fall back to the lobby.
+      if (this.room && this.room.phase === 'seriesEnd' && this.room.match) {
+        this.match = MatchState.fromRecord(this.room.match);
+      } else if (this.room) {
+        // A round in progress does not survive an eviction; fall back to the lobby.
         this.room.phase = 'lobby';
+        this.room.match = null;
       }
     });
   }
@@ -84,7 +91,7 @@ export class GameRoom extends DurableObject<Env> {
   /** Reserve this room for a newly generated code. Returns false if it is in use. */
   async claim(code: string): Promise<boolean> {
     if (this.room) return false;
-    this.room = { code, nextId: 1, nextOrder: 1, phase: 'lobby', players: [], results: null };
+    this.room = { code, nextId: 1, nextOrder: 1, phase: 'lobby', players: [], match: null };
     await this.save();
     await this.ctx.storage.setAlarm(Date.now() + IDLE_DESTROY_MS);
     return true;
@@ -145,8 +152,11 @@ export class GameRoom extends DurableObject<Env> {
         this.broadcast({ t: 'event', ev: { kind: 'emote', player: pid, id } });
         break;
       }
-      case 'playAgain':
-        await this.onPlayAgain(ws, pid);
+      case 'ready':
+        this.onReady(pid);
+        break;
+      case 'newMatch':
+        await this.onNewMatch(ws, pid);
         break;
       default:
         break;
@@ -208,9 +218,8 @@ export class GameRoom extends DurableObject<Env> {
 
     const name = cleanName(msg.displayName);
     if (!name) return this.fail(ws, 'bad_name', 'Pick a name using letters or numbers.', true);
-    if (room.phase === 'countdown' || room.phase === 'playing') {
-      return this.fail(ws, 'in_progress', 'A round is being played. Try again when it ends.', true);
-    }
+    // Mid-series joiners watch until the next round starts.
+    const midSeries = room.phase === 'countdown' || room.phase === 'playing' || room.phase === 'intermission';
     if (room.phase === 'lobby' && room.players.length >= MAX_PLAYERS) {
       // Humans take priority: a full lobby gives up its newest bot.
       const bot = this.newestBot();
@@ -226,6 +235,7 @@ export class GameRoom extends DurableObject<Env> {
       token: crypto.randomUUID(),
       base: freeBase,
       order: room.nextOrder++,
+      spectating: midSeries || undefined,
     };
     room.players.push(p);
     ws.serializeAttachment({ pid: p.id } satisfies Attachment);
@@ -242,7 +252,7 @@ export class GameRoom extends DurableObject<Env> {
     if (this.liveIds().size < MIN_PLAYERS) {
       return this.fail(ws, 'too_few_players', `Need at least ${MIN_PLAYERS} players. Add a bot?`);
     }
-    this.startGame();
+    this.startMatch();
   }
 
   private async onBotCommand(
@@ -284,19 +294,36 @@ export class GameRoom extends DurableObject<Env> {
 
   // ------------------------------------------------------------ game loop
 
-  private async onPlayAgain(ws: WebSocket, pid: number): Promise<void> {
+  /** Series over: the host takes everyone back to the lobby. */
+  private async onNewMatch(ws: WebSocket, pid: number): Promise<void> {
     const room = this.room!;
-    if (room.phase !== 'results') return;
-    if (this.hostId() !== pid) return this.fail(ws, 'not_host', 'Only the host can restart.');
+    if (room.phase !== 'seriesEnd') return;
+    if (this.hostId() !== pid) return this.fail(ws, 'not_host', 'Only the host can start a new match.');
     const live = this.liveIds();
     room.players = room.players.filter((p) => live.has(p.id));
+    for (const p of room.players) delete p.spectating;
     room.phase = 'lobby';
-    room.results = null;
-    this.game = null;
-    this.squad = null;
+    this.match = null;
     await this.save();
     this.broadcastRoster();
+    this.broadcastMatch();
     this.broadcast({ t: 'snapshot', ...this.snapshot() });
+  }
+
+  private onReady(pid: number): void {
+    const m = this.match;
+    if (!m || this.room?.phase !== 'intermission' || m.ready.has(pid)) return;
+    m.ready.add(pid);
+    this.broadcastMatch();
+    if (this.allReady()) this.startRound();
+  }
+
+  /** Every connected human has pressed READY (bots are always ready). */
+  private allReady(): boolean {
+    const humans = this.connectedIds();
+    if (humans.size === 0) return false;
+    for (const id of humans) if (!this.match?.ready.has(id)) return false;
+    return true;
   }
 
   private roundTicks(): number {
@@ -305,26 +332,36 @@ export class GameRoom extends DurableObject<Env> {
     return Math.round(secs * TICK_HZ);
   }
 
-  private startGame(): void {
+  private startMatch(): void {
     const room = this.room!;
     const live = this.liveIds();
     // Players who left before the start are dropped.
     room.players = room.players.filter((p) => live.has(p.id));
-    this.game = new GameSim(room.players.map((p) => ({ id: p.id, base: p.base })));
-    this.squad = new BotSquad(
-      room.players.filter((p) => p.bot).map((p) => p.id),
+    this.match = new MatchState();
+    this.startRound();
+  }
+
+  /** Next round of the series: fresh map, fresh stashes. Only series points carry over. */
+  private startRound(): void {
+    const room = this.room!;
+    const m = this.match!;
+    // Everyone still in the room plays, including players who are away (they may come
+    // back) and players who joined mid-series (they start on 0 points).
+    for (const p of room.players) delete p.spectating;
+    m.startRound(
+      room.players.map((p) => ({ id: p.id, base: p.base, bot: p.bot === true })),
       room.botLevel ?? 'easy',
     );
     room.phase = 'countdown';
-    room.results = null;
     this.timeLeft = COUNTDOWN_SECONDS * TICK_HZ;
     const round = this.roundTicks();
     this.lastItemsAt = Math.min(LAST_ITEMS_SECONDS * TICK_HZ, Math.floor(round / 2));
     this.secondWaveAt = Math.floor(this.lastItemsAt / 2);
     void this.save();
     this.broadcastRoster();
-    this.stopTimer();
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.broadcastMatch();
+    this.broadcast({ t: 'snapshot', ...this.snapshot() });
+    if (!this.timer) this.timer = setInterval(() => this.tick(), TICK_MS);
   }
 
   private stopTimer(): void {
@@ -332,10 +369,15 @@ export class GameRoom extends DurableObject<Env> {
     this.timer = null;
   }
 
+  private get game(): GameSim | null {
+    return this.match?.game ?? null;
+  }
+
   private tick(): void {
-    const g = this.game;
+    const m = this.match;
+    const g = m?.game;
     const room = this.room;
-    if (!g || !room) return this.stopTimer();
+    if (!m || !g || !room) return this.stopTimer();
     const events: GameEvent[] = [];
     this.timeLeft--;
 
@@ -347,25 +389,37 @@ export class GameRoom extends DurableObject<Env> {
       }
     } else if (room.phase === 'playing') {
       // Bots decide first and queue ordinary intents; then everyone moves under the same rules.
-      this.squad?.drive(g);
+      m.squad?.drive(g);
       events.push(...g.step());
-      for (const e of this.squad?.react(events) ?? []) events.push({ kind: 'emote', player: e.player, id: e.id });
+      for (const e of m.squad?.react(events) ?? []) events.push({ kind: 'emote', player: e.player, id: e.id });
       if (this.timeLeft === this.lastItemsAt) {
-        const n = room.players.length;
+        const n = g.players.size;
         events.push({ kind: 'lastItems' });
         events.push({ kind: 'legendarySpawn', count: g.spawnLegendaries(Math.min(5, Math.ceil(n / 2) + 1)) });
       } else if (this.timeLeft === this.secondWaveAt) {
-        const placed = g.spawnLegendaries(Math.max(1, Math.ceil(room.players.length / 3)));
+        const placed = g.spawnLegendaries(Math.max(1, Math.ceil(g.players.size / 3)));
         if (placed > 0) events.push({ kind: 'legendarySpawn', count: placed });
       }
       if (this.timeLeft <= 0) {
         // Buzzer: only stashed items count. Carried items count for nobody.
-        room.phase = 'results';
-        room.results = g.scores();
-        events.push({ kind: 'roundEnd', scores: room.results });
-        this.stopTimer();
+        const scores = g.scores();
+        events.push({ kind: 'roundEnd', scores });
+        if (m.endRound(scores)) {
+          room.phase = 'seriesEnd';
+          this.stopTimer();
+        } else {
+          room.phase = 'intermission';
+          this.timeLeft = INTERMISSION_SECONDS * TICK_HZ;
+        }
         void this.save();
+        this.broadcastMatch();
       }
+    } else if (room.phase === 'intermission') {
+      if (this.timeLeft <= 0 || this.allReady()) return this.startRound();
+      // Nothing moves during the break: only send the countdown once per second.
+      if (this.timeLeft % TICK_HZ !== 0) return;
+    } else {
+      return this.stopTimer();
     }
 
     this.broadcast({ t: 'snapshot', ...this.snapshot() });
@@ -398,7 +452,9 @@ export class GameRoom extends DurableObject<Env> {
   // ------------------------------------------------------------ helpers
 
   private async save(): Promise<void> {
-    if (this.room) await this.ctx.storage.put('room', this.room);
+    if (!this.room) return;
+    this.room.match = this.match?.toRecord() ?? null;
+    await this.ctx.storage.put('room', this.room);
   }
 
   private openSockets(): WebSocket[] {
@@ -446,13 +502,15 @@ export class GameRoom extends DurableObject<Env> {
       host: p.id === host,
       connected: live.has(p.id),
       isBot: p.bot === true,
+      spectating: p.spectating === true,
     }));
   }
 
   private snapshot(): Snapshot {
     const phase = this.room?.phase ?? 'lobby';
     if (!this.game) return { tick: 0, phase, timeLeft: 0, players: [], items: [], stashes: [] };
-    const timeLeft = phase === 'countdown' || phase === 'playing' ? Math.max(0, this.timeLeft) : 0;
+    const timed = phase === 'countdown' || phase === 'playing' || phase === 'intermission';
+    const timeLeft = timed ? Math.max(0, this.timeLeft) : 0;
     return this.game.snapshot(phase, timeLeft, this.liveIds());
   }
 
@@ -477,6 +535,14 @@ export class GameRoom extends DurableObject<Env> {
     }
   }
 
+  private matchInfo(): MatchInfo {
+    return this.match?.info() ?? { round: 0, of: SERIES_ROUNDS, points: [], last: null, ready: [], winners: [] };
+  }
+
+  private broadcastMatch(): void {
+    this.broadcast({ t: 'match', match: this.matchInfo() });
+  }
+
   private broadcastRoster(): void {
     this.broadcast({ t: 'roster', roster: this.roster(), botLevel: this.room?.botLevel ?? 'easy' });
   }
@@ -490,7 +556,7 @@ export class GameRoom extends DurableObject<Env> {
       roster: this.roster(),
       botLevel: this.room?.botLevel ?? 'easy',
       snapshot: this.snapshot(),
-      results: this.room?.results ?? null,
+      match: this.matchInfo(),
     });
   }
 

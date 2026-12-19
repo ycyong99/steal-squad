@@ -3,7 +3,7 @@
 /** Set SECURE=1 to test a deployed site over https/wss. */
 const SECURE = process.env.SECURE === '1';
 
-import type { ClientMsg, GameEvent, RosterEntry, ServerMsg, Snapshot } from '../worker/protocol';
+import type { ClientMsg, GameEvent, MatchInfo, RosterEntry, ServerMsg, Snapshot } from '../worker/protocol';
 import { TICK_MS } from '../worker/protocol';
 import { MAP, step } from '../worker/sim';
 import { findPath } from '../worker/path';
@@ -13,6 +13,7 @@ export class Bot {
   id = -1;
   roster: RosterEntry[] = [];
   snap: Snapshot | null = null;
+  match: MatchInfo | null = null;
   events: GameEvent[] = [];
   errors: string[] = [];
   maxSnapshotBytes = 0;
@@ -46,8 +47,10 @@ export class Bot {
           this.id = m.playerId;
           this.roster = m.roster;
           this.snap = m.snapshot;
+          this.match = m.match;
           resolve();
         } else if (m.t === 'roster') this.roster = m.roster;
+        else if (m.t === 'match') this.match = m.match;
         else if (m.t === 'snapshot') {
           this.snap = m;
           this.maxSnapshotBytes = Math.max(this.maxSnapshotBytes, String(e.data).length);

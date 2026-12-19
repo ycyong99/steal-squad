@@ -11,7 +11,9 @@ import {
   TICK_HZ,
   TIER_VALUE,
   stashValue,
+  SERIES_WIN_POINTS,
   type BotLevel,
+  type MatchInfo,
   type RosterEntry,
   type Score,
   type Snapshot,
@@ -217,7 +219,7 @@ export function renderLobby(
 
   let action: HTMLElement;
   if (me?.host) {
-    const start = h('button', { class: 'btn primary big', type: 'button' }, 'Start round');
+    const start = h('button', { class: 'btn primary big', type: 'button' }, 'Start match');
     start.disabled = connected.length < MIN_PLAYERS;
     start.onclick = cb.onStart;
     action = h(
@@ -264,6 +266,8 @@ export class Hud {
   private banner = h('div', { class: 'banner' });
   private bannerTimer = 0;
   private results = h('div', { class: 'results hidden' });
+  private roundTag = h('div', { class: 'round-tag' });
+  private spectate = h('div', { class: 'spectate hidden' }, 'You join at the start of the next round');
   private lastTimerText = '';
 
   private flash = h(
@@ -282,6 +286,8 @@ export class Hud {
     }
     root.append(
       this.timer,
+      this.roundTag,
+      this.spectate,
       this.muteBtn,
       this.board,
       this.hint,
@@ -319,54 +325,90 @@ export class Hud {
     this.bannerTimer = window.setTimeout(() => (this.banner.className = 'banner'), ms);
   }
 
-  showResults(scores: Score[], roster: RosterEntry[], myId: number, cb: { onPlayAgain(): void; onLeave(): void }): void {
-    const rows = scores
-      .map((sc) => {
-        const r = roster.find((q) => q.id === sc.id);
-        return { ...sc, name: r?.name ?? '?', base: r?.base ?? 0 };
-      })
-      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
-    const top = rows.length ? rows[0].score : 0;
-    const winners = rows.filter((r) => r.score === top);
-    const medal = ['🥇', '🥈', '🥉'];
-    // Ties share a rank: rank = 1 + number of players with a strictly higher score.
-    const list = h('ol', { class: 'final' });
-    for (const r of rows) {
-      const rank = rows.filter((q) => q.score > r.score).length;
-      list.append(
-        h(
-          'li',
-          { class: r.id === myId ? 'me' : '' },
-          h('span', { class: 'rank' }, medal[rank] ?? String(rank + 1)),
-          h('span', { class: 'dot', style: `background:${PLAYER_COLOURS[r.base % PLAYER_COLOURS.length]}` }),
-          h('span', { class: 'pname' }, r.name),
-          h('span', { class: 'sb-score' }, `${r.score}`),
-        ),
-      );
-    }
-    const isHost = roster.find((r) => r.id === myId)?.host ?? false;
+  private interTime = h('span', {});
+
+  /**
+   * Between rounds: who won the round, the running series tally, and READY.
+   * Re-rendered whenever the match info changes (round end, someone ready).
+   */
+  showIntermission(
+    match: MatchInfo,
+    roster: RosterEntry[],
+    myId: number,
+    cb: { onReady(): void; onLeave(): void },
+  ): void {
+    const last = match.last ?? [];
+    const roundWinners = topIds(last);
     const title =
-      winners.length > 1
-        ? `It's a tie! ${winners.map((w) => w.name).join(' & ')}`
-        : winners.length === 1
-          ? `${winners[0].name} wins!`
-          : 'Round over';
-    const again = h('button', { class: 'btn primary big', type: 'button' }, 'Play again');
-    again.onclick = cb.onPlayAgain;
+      roundWinners.length > 1
+        ? `Round ${match.round}: tie! ${roundWinners.map((id) => nameIn(roster, id)).join(' & ')}`
+        : roundWinners.length === 1
+          ? `Round ${match.round}: ${nameIn(roster, roundWinners[0])} wins!`
+          : `Round ${match.round} over`;
+    const top = Math.max(0, ...match.points.map((p) => p.score));
+    const leaders = match.points.filter((p) => p.score === top).length;
+    const sub =
+      match.round + 1 >= match.of
+        ? 'Last round decides it!'
+        : top >= SERIES_WIN_POINTS - 1 && leaders === 1
+          ? `${nameIn(roster, match.points.find((p) => p.score === top)!.id)} wins the series with one more round win.`
+          : `Best of ${match.of}: first to ${SERIES_WIN_POINTS} round wins.`;
+    const iAmReady = match.ready.includes(myId);
+    const ready = h('button', { class: `btn primary big${iAmReady ? ' done' : ''}`, type: 'button' }, iAmReady ? 'READY ✓' : 'READY');
+    ready.disabled = iAmReady;
+    ready.onclick = cb.onReady;
     const leave = h('button', { class: 'btn small ghost', type: 'button' }, 'Leave');
     leave.onclick = cb.onLeave;
-    this.results.replaceChildren(
-      h(
-        'div',
-        { class: 'results-card' },
-        h('div', { class: 'label' }, 'Final stash'),
-        h('h2', { class: 'winner' }, title),
-        list,
-        isHost ? again : h('div', { class: 'hint' }, 'Waiting for the host to play again…'),
-        leave,
-      ),
+    const waiting = roster.filter((r) => r.spectating).map((r) => r.name);
+    this.showCard(
+      h('div', { class: 'label' }, `Round ${match.round} of ${match.of} · series`),
+      h('h2', { class: 'winner' }, title),
+      h('div', { class: 'hint' }, sub),
+      seriesTable(match, roster, myId, true),
+      waiting.length ? h('div', { class: 'hint' }, `Joining next round: ${waiting.join(', ')}`) : '',
+      ready,
+      h('div', { class: 'hint' }, 'Next round in ', this.interTime, ' s'),
+      leave,
     );
+  }
+
+  /** Countdown on the intermission card (from the snapshot's timeLeft). */
+  setIntermissionTime(secs: number): void {
+    this.interTime.textContent = String(Math.max(0, secs));
+  }
+
+  /** Final screen of the series: the series winner, then NEW MATCH (host) back to the lobby. */
+  showSeriesEnd(match: MatchInfo, roster: RosterEntry[], myId: number, cb: { onNewMatch(): void; onLeave(): void }): void {
+    const w = match.winners.map((id) => nameIn(roster, id));
+    const title = w.length > 1 ? `🏆 Shared win: ${w.join(' & ')}!` : w.length === 1 ? `🏆 ${w[0]} wins the series!` : 'Series over';
+    const isHost = roster.find((r) => r.id === myId)?.host ?? false;
+    const again = h('button', { class: 'btn primary big', type: 'button' }, 'NEW MATCH');
+    again.onclick = cb.onNewMatch;
+    const leave = h('button', { class: 'btn small ghost', type: 'button' }, 'Leave');
+    leave.onclick = cb.onLeave;
+    this.showCard(
+      h('div', { class: 'label' }, `Series over after ${match.round} rounds`),
+      h('h2', { class: 'winner' }, title),
+      seriesTable(match, roster, myId, false),
+      isHost ? again : h('div', { class: 'hint' }, 'Waiting for the host to start a new match…'),
+      leave,
+    );
+  }
+
+  private showCard(...children: (Node | string)[]): void {
+    this.results.replaceChildren(h('div', { class: 'results-card' }, ...children));
     this.results.classList.remove('hidden');
+  }
+
+  /** "Round 2/3" under the timer. */
+  setRound(round: number, of: number): void {
+    const t = round > 0 ? `Round ${round}/${of}` : '';
+    if (this.roundTag.textContent !== t) this.roundTag.textContent = t;
+  }
+
+  /** Shown to a player who joined mid-series. */
+  setSpectating(on: boolean): void {
+    this.spectate.classList.toggle('hidden', !on);
   }
 
   hideResults(): void {
@@ -438,4 +480,45 @@ export class Hud {
       ),
     );
   }
+}
+
+function nameIn(roster: RosterEntry[], id: number): string {
+  return roster.find((r) => r.id === id)?.name ?? '?';
+}
+
+/** Ids with the top score (all of them on a tie). */
+function topIds(scores: Score[]): number[] {
+  if (scores.length === 0) return [];
+  const top = Math.max(...scores.map((s) => s.score));
+  return scores.filter((s) => s.score === top).map((s) => s.id);
+}
+
+/** Series tally: rank by series points, then this round's stash, then name. Stars = round wins. */
+function seriesTable(match: MatchInfo, roster: RosterEntry[], myId: number, showReady: boolean): HTMLElement {
+  const last = new Map((match.last ?? []).map((s) => [s.id, s.score]));
+  const rows = match.points
+    .map((p) => {
+      const r = roster.find((q) => q.id === p.id);
+      return { id: p.id, pts: p.score, stash: last.get(p.id), name: r?.name ?? '?', base: r?.base ?? 0, bot: r?.isBot ?? false };
+    })
+    .sort((a, b) => b.pts - a.pts || (b.stash ?? -1) - (a.stash ?? -1) || a.name.localeCompare(b.name));
+  const medal = ['🥇', '🥈', '🥉'];
+  const list = h('ol', { class: 'final' });
+  for (const r of rows) {
+    const rank = rows.filter((q) => q.pts > r.pts).length;
+    const ready = showReady && (r.bot || match.ready.includes(r.id));
+    list.append(
+      h(
+        'li',
+        { class: r.id === myId ? 'me' : '' },
+        h('span', { class: 'rank' }, medal[rank] ?? String(rank + 1)),
+        h('span', { class: 'dot', style: `background:${PLAYER_COLOURS[r.base % PLAYER_COLOURS.length]}` }),
+        h('span', { class: 'pname' }, r.name),
+        showReady ? h('span', { class: `ready-mark${ready ? ' on' : ''}` }, ready ? '✓' : '…') : '',
+        h('span', { class: 'round-pts' }, r.stash === undefined ? '' : `${r.stash} pts`),
+        h('span', { class: 'stars', title: `${r.pts} round wins` }, '★'.repeat(r.pts) || '–'),
+      ),
+    );
+  }
+  return list;
 }

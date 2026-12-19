@@ -65,5 +65,6 @@ export const HOW_TO_PLAY: [string, string][] = [
   ['🏠', 'Walk into your own base to bank it in your stash.'],
   ['🦹', "In someone else's base, press STEAL and stand still 1.5 s to take their top item."],
   ['✋', 'Thief in your base? Touch them to freeze them for 3 s and make them drop it.'],
-  ['⭐', `Last 60 s: ${ITEM_NAMES[2]}s (${TIER_VALUE[2]} pts) appear. Most points in your stash at the end wins!`],
+  ['⭐', `Last 60 s: ${ITEM_NAMES[2]}s (${TIER_VALUE[2]} pts) appear. Most points in your stash at the end wins the round.`],
+  ['🏆', 'Best of 3 rounds: first to win 2 rounds wins the match.'],
 ];

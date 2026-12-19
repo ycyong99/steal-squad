@@ -131,6 +131,21 @@ button:disabled { opacity: 0.4; cursor: default; }
 .final li { display: flex; align-items: center; gap: 10px; background: #1b1d2b; padding: 10px 12px; border-radius: 10px; font-size: 18px; }
 .final li.me { outline: 2px solid var(--accent); }
 .final .rank { width: 28px; text-align: center; font-weight: 800; }
+.final .round-pts { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.final .stars { color: var(--accent); min-width: 3.2em; text-align: right; letter-spacing: 1px; }
+.final .ready-mark { color: var(--muted); font-weight: 800; }
+.final .ready-mark.on { color: #3ddc97; }
+.btn.done { background: #3ddc97; }
+.round-tag {
+  position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 10px); left: 104px;
+  font-size: 12px; font-weight: 800; letter-spacing: 1px; color: var(--muted); text-transform: uppercase;
+  background: rgba(17,18,27,0.72); border-radius: 8px; padding: 3px 8px;
+}
+.round-tag:empty { display: none; }
+.spectate {
+  position: absolute; left: 50%; top: 40%; transform: translateX(-50%); white-space: nowrap;
+  background: rgba(17,18,27,0.85); padding: 10px 16px; border-radius: 12px; font-weight: 800;
+}
 
 /* ---- touch controls ---- */
 .touch-layer { position: absolute; inset: 0; touch-action: none; }

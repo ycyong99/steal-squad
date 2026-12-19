@@ -65,6 +65,12 @@ export class ClientGame {
 
   /** Called for every server snapshot. */
   onSnapshot(s: Snapshot): void {
+    if (this.latest && s.tick < this.latest.tick) {
+      // A new round restarted the server's tick counter: start the clock and prediction over.
+      this.buf = [];
+      this.clockOffset = null;
+      this.resetPrediction();
+    }
     const now = performance.now();
     const serverTime = s.tick * TICK_MS;
     const off = now - serverTime;

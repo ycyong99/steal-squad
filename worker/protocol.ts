@@ -25,7 +25,12 @@ export const TIER_VALUE = [1, 3, 8] as const;
 /** Player state flags (bitfield in snapshots). */
 export const PF = { Frozen: 1, Stealing: 2, Connected: 4, Immune: 8 } as const;
 
-export type Phase = 'lobby' | 'countdown' | 'playing' | 'results';
+/**
+ * Room phase. A match is a best-of-three series:
+ * lobby -> (countdown -> playing -> intermission) x up to 3 -> seriesEnd -> lobby.
+ * 'playing' is a round in progress. The last round goes straight to 'seriesEnd'.
+ */
+export type Phase = 'lobby' | 'countdown' | 'playing' | 'intermission' | 'seriesEnd';
 
 /** Bot skill, set by the host for all bots in the room. */
 export type BotLevel = 'easy' | 'normal';
@@ -42,7 +47,8 @@ export type ClientMsg =
   | { t: 'addBot' } // host only, lobby
   | { t: 'removeBot' } // host only, lobby: removes the most recently added bot
   | { t: 'botLevel'; level: BotLevel } // host only, lobby
-  | { t: 'playAgain' }; // host only, results -> lobby
+  | { t: 'ready' } // intermission: ready for the next round
+  | { t: 'newMatch' }; // host only, seriesEnd -> lobby
 
 // ---------------------------------------------------------------- server -> client
 
@@ -89,6 +95,17 @@ export interface RosterEntry {
   host: boolean;
   connected: boolean;
   isBot: boolean;
+  spectating: boolean; // joined mid-series; plays from the next round
+}
+
+/** Series state. Sent on join and whenever it changes (round end, ready, new round). */
+export interface MatchInfo {
+  round: number; // current or last round, 1..of; 0 before the first round
+  of: number; // rounds in a series
+  points: Score[]; // series points (score = points)
+  last: Score[] | null; // final stash scores of the round that just ended
+  ready: number[]; // players who pressed READY during the intermission
+  winners: number[]; // series winner(s); set in 'seriesEnd'
 }
 
 export type GameEvent =
@@ -117,8 +134,11 @@ export interface Score {
 }
 
 export const COUNTDOWN_SECONDS = 3;
-export const ROUND_SECONDS = 240;
+export const ROUND_SECONDS = 180;
 export const LAST_ITEMS_SECONDS = 60;
+export const SERIES_ROUNDS = 3;
+export const SERIES_WIN_POINTS = 2;
+export const INTERMISSION_SECONDS = 20;
 
 export type ServerMsg =
   | {
@@ -129,8 +149,9 @@ export type ServerMsg =
       roster: RosterEntry[];
       botLevel: BotLevel;
       snapshot: Snapshot;
-      results: Score[] | null; // final scores while the scoreboard is showing
+      match: MatchInfo;
     }
+  | { t: 'match'; match: MatchInfo }
   | { t: 'roster'; roster: RosterEntry[]; botLevel: BotLevel }
   | ({ t: 'snapshot' } & Snapshot)
   | { t: 'event'; ev: GameEvent }

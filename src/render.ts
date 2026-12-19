@@ -68,15 +68,17 @@ export class Renderer {
       me.y = mine.y;
     }
 
-    // Camera follows the local player, clamped to the map edges.
-    if (me) {
+    // Camera follows the local player, clamped to the map edges. A spectator
+    // (joined mid-series) follows whoever has the biggest stash.
+    const focus = me ?? leader(players, game.latest);
+    if (focus) {
       const vw = cw / this.scale;
       const vh = ch / this.scale;
       // In portrait the thumb covers the bottom of the screen, so keep the
       // player in the upper part of the view.
       const lead = ch > cw ? vh * 0.12 : 0;
-      this.cam.x = clampCam(me.x, vw, MAP.width);
-      this.cam.y = clampCam(me.y + lead, vh, MAP.height);
+      this.cam.x = clampCam(focus.x, vw, MAP.width);
+      this.cam.y = clampCam(focus.y + lead, vh, MAP.height);
     }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -369,6 +371,20 @@ export function drawItem(ctx: CanvasRenderingContext2D, x: number, y: number, t:
     ctx.stroke();
   }
   ctx.restore();
+}
+
+function leader(players: ViewPlayer[], snap: Snapshot | null): ViewPlayer | undefined {
+  let best: ViewPlayer | undefined;
+  let bestV = -1;
+  for (const p of players) {
+    const st = snap?.stashes.find((q) => q.o === p.id);
+    const v = st ? stashValue(st.t) : 0;
+    if (v > bestV) {
+      best = p;
+      bestV = v;
+    }
+  }
+  return best;
 }
 
 function clampCam(c: number, view: number, size: number): number {

@@ -250,3 +250,68 @@ test('1 human + 7 bots: a full round costs well under the 66 ms tick budget', ()
   const perTick = (performance.now() - t0) / (180 * TICK_HZ);
   assert.ok(perTick < 2, `average ${perTick.toFixed(3)} ms per tick`);
 });
+
+// ---------------------------------------------------------------- best-of-three series
+
+import { MatchState } from '../worker/match';
+
+function series(ids: number[]) {
+  const m = new MatchState();
+  const players = ids.map((id, i) => ({ id, base: i, bot: false }));
+  const play = (scores: Record<number, number>) => {
+    m.startRound(players, 'easy');
+    return m.endRound(Object.entries(scores).map(([id, score]) => ({ id: Number(id), score })));
+  };
+  return { m, play, players };
+}
+const pts = (m: MatchState) => Object.fromEntries(m.points);
+
+test('series: 2-0 ends after round 2', () => {
+  const { m, play } = series([1, 2, 3]);
+  assert.equal(play({ 1: 10, 2: 5, 3: 2 }), false);
+  assert.equal(play({ 1: 9, 2: 8, 3: 2 }), true);
+  assert.deepEqual(pts(m), { 1: 2, 2: 0, 3: 0 });
+  assert.deepEqual(m.winners, [1]);
+  assert.equal(m.round, 2);
+});
+
+test('series: 1-1 and a three-way split both go to round 3', () => {
+  const a = series([1, 2]);
+  a.play({ 1: 5, 2: 3 });
+  assert.equal(a.play({ 1: 3, 2: 5 }), false);
+  assert.equal(a.play({ 1: 7, 2: 4 }), true);
+  assert.deepEqual(a.m.winners, [1]);
+
+  const b = series([1, 2, 3]);
+  b.play({ 1: 5, 2: 3, 3: 1 });
+  assert.equal(b.play({ 1: 1, 2: 5, 3: 3 }), false);
+  assert.deepEqual(pts(b.m), { 1: 1, 2: 1, 3: 0 });
+  assert.equal(b.play({ 1: 1, 2: 2, 3: 9 }), true);
+  assert.deepEqual(pts(b.m), { 1: 1, 2: 1, 3: 1 });
+  assert.deepEqual(b.m.winners.sort(), [1, 2, 3], 'three-way split after 3 rounds is a shared win');
+});
+
+test('series: a tied round gives each tied player a point; two players on 2 play round 3', () => {
+  const { m, play } = series([1, 2, 3]);
+  play({ 1: 6, 2: 6, 3: 1 });
+  assert.deepEqual(pts(m), { 1: 1, 2: 1, 3: 0 });
+  assert.equal(play({ 1: 4, 2: 4, 3: 0 }), false, '2-2 is not decided');
+  assert.equal(play({ 1: 4, 2: 4, 3: 0 }), true);
+  assert.deepEqual(m.winners.sort(), [1, 2]);
+});
+
+test('series: each round starts from fresh stashes; a mid-series joiner starts on 0 points', () => {
+  const { m, players } = series([1, 2]);
+  const g1 = m.startRound(players, 'easy');
+  g1.stashes.get(0)!.push(2, 2, 2);
+  m.endRound(g1.scores());
+  const g2 = m.startRound([...players, { id: 9, base: 2, bot: false }], 'easy');
+  assert.notEqual(g1, g2);
+  for (const st of g2.stashes.values()) assert.deepEqual(st, [0, 0], 'stash reset to the starting 2 coins');
+  assert.equal(m.points.get(9), 0);
+  assert.equal(m.points.get(1), 1);
+  assert.equal(m.round, 2);
+  // Round state persists to storage and back without the GameSim.
+  const back = MatchState.fromRecord(JSON.parse(JSON.stringify(m.toRecord())));
+  assert.deepEqual(back.info(), m.info());
+});
