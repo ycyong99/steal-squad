@@ -3,6 +3,9 @@
   "name": "steal-squad",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
+  // Public URL: https://steal-squad.<account-subdomain>.workers.dev
+  "workers_dev": true,
+  "preview_urls": false,
   // Static client build (Vite output). Requests that match a file are served
   // directly; everything else (/api/*, /room/*) falls through to the Worker.
   "assets": {

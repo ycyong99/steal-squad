@@ -11,7 +11,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p worker/tsconfig.json --noEmit",
     "deploy": "npm run typecheck && vite build && wrangler deploy",
     "test": "node --import tsx --test test/*.test.ts",
-    "test:e2e": "tsx test/e2e-loot.ts && tsx test/e2e-steal.ts && tsx test/e2e-round.ts"
+    "test:e2e": "tsx test/e2e-loot.ts && tsx test/e2e-steal.ts && tsx test/e2e-round.ts",
+    "deploy:inline": "npm run typecheck && vite build && node scripts/inline-client.mjs && wrangler deploy -c wrangler.inline.jsonc"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",

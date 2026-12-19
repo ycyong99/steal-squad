@@ -1,5 +1,8 @@
 // Headless bot client used for end-to-end checks against `wrangler dev`.
 // It plays by the same protocol as the browser client: sends only intents.
+/** Set SECURE=1 to test a deployed site over https/wss. */
+const SECURE = process.env.SECURE === '1';
+
 import type { ClientMsg, GameEvent, RosterEntry, ServerMsg, Snapshot } from '../worker/protocol';
 import { TICK_MS } from '../worker/protocol';
 import { MAP, step } from '../worker/sim';
@@ -33,7 +36,7 @@ export class Bot {
 
   connect(): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.ws = new WebSocket(`ws://${this.host}/room/${this.code}`);
+      this.ws = new WebSocket(`${SECURE ? 'wss' : 'ws'}://${this.host}/room/${this.code}`);
       this.ws.onopen = () => this.send({ t: 'join', roomCode: this.code, displayName: this.name });
       this.ws.onerror = (e) => reject(e);
       this.ws.onmessage = (e) => {
@@ -131,7 +134,7 @@ export function findPath(sx: number, sy: number, tx: number, ty: number) {
 }
 
 export async function createRoom(host: string): Promise<string> {
-  const r = await fetch(`http://${host}/api/rooms`, { method: 'POST' });
+  const r = await fetch(`${SECURE ? 'https' : 'http'}://${host}/api/rooms`, { method: 'POST' });
   return ((await r.json()) as { code: string }).code;
 }
 

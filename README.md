@@ -75,6 +75,18 @@ npx wrangler dev --port 8787 --var ROUND_SECONDS:30
 
    This type-checks, builds the client and runs `wrangler deploy`. Wrangler prints the URL, for example `https://steal-squad.<your-subdomain>.workers.dev`. Share that URL.
 
+### Deploy from a cloud sandbox or behind a rewriting proxy: `npm run deploy:inline`
+
+`npm run deploy` uploads the page as Workers Static Assets. That upload step authenticates with a short-lived upload token. A network proxy that injects the Cloudflare API token into every request to `api.cloudflare.com` (for example a Claude Code cloud environment with a saved network secret) overwrites that upload token, and Cloudflare answers `401 Unauthorized`.
+
+For that case use:
+
+```bash
+npm run deploy:inline
+```
+
+This builds the client, inlines the JavaScript and CSS into one HTML file (`scripts/inline-client.mjs` → `dist/inline.html`, about 41 KB), and deploys `wrangler.inline.jsonc`. That config uses `worker/inline.ts`, which serves the page from inside the Worker script, so there is no asset upload. Game behaviour is identical. Both configs deploy the same Worker name, Durable Object and migration, so you can switch between the two commands at any time.
+
 Notes:
 
 - The Durable Object uses the SQLite storage backend (`new_sqlite_classes` in `wrangler.jsonc`). This backend is available on the Workers Free plan.
@@ -162,6 +174,7 @@ Point values (1 / 3 / 8), timings and limits are game rules. They are in `worker
 ```
 worker/
   index.ts       Worker entry: static assets, POST /api/rooms, /room/:code WebSocket upgrade
+  inline.ts      Alternative entry for deploy:inline (page bundled in the script)
   GameRoom.ts    Durable Object: one per room code; sockets, lobby, phases, tick loop
   game.ts        Pure game rules for one round (movement, loot, steal, tag, scores)
   sim.ts         Shared map parsing, movement and wall collision (server AND client)
@@ -176,6 +189,10 @@ src/
   ui.ts          Menus, HUD, scoreboard, emotes, timer, results
   audio.ts       Synthesised sound effects (no audio files)
   config.ts      Personalisation
+scripts/
+  inline-client.mjs  Inlines the built client into dist/inline.html (deploy:inline)
+wrangler.jsonc         Standard deploy config (Static Assets)
+wrangler.inline.jsonc  deploy:inline config (no Static Assets)
 test/
   rules.test.ts  Unit tests of the game rules (npm test)
   bot.ts         Headless bot client for end-to-end tests
@@ -253,6 +270,12 @@ npm run test:e2e
 ```
 
 End-to-end tests with headless bots against the local server: loot and deposit, steal and tag, and a full round (countdown, legendary wave, results, final scores equal stash values, carried items not counted). Set `BOTS=8` for an 8-player round.
+
+To run the bots against a deployed site, set `SECURE=1` and `HOST` to the site's host name (behind an HTTPS proxy, also set `NODE_USE_ENV_PROXY=1`):
+
+```bash
+SECURE=1 HOST=steal-squad.<your-subdomain>.workers.dev BOTS=8 npx tsx test/e2e-round.ts
+```
 
 ---
 
