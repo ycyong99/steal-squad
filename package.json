@@ -1,0 +1,20 @@
+{
+  "name": "steal-squad",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n worker,vite -c yellow,cyan \"wrangler dev --port 8787\" \"vite --host\"",
+    "build": "vite build",
+    "preview": "vite build && wrangler dev --port 8787",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p worker/tsconfig.json --noEmit",
+    "deploy": "npm run typecheck && vite build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "concurrently": "^10.1.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4",
+    "wrangler": "^4.176.0"
+  }
+}
