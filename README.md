@@ -291,6 +291,6 @@ Points where the brief was open, and the choice made:
 | No mid-round join | A late player waits for the scoreboard. |
 | Movement inputs are not "replayed" for remote players | Other players are drawn 110 ms in the past (standard entity interpolation). Tags are decided at the server's current positions. On slow mobile networks a tag can feel slightly late. Lag compensation was not added. |
 | No player-player collision | Players pass through each other. Bodies blocking doorways would add a physics problem and make tags ambiguous. |
-| JSON snapshots, not binary | About 1 KB per snapshot with 8 players (about 15 KB/s per client). Small enough; binary encoding was not worth the extra code. |
+| JSON snapshots, not binary | Largest snapshot measured in an 8-player round: 1,381 bytes (about 21 KB/s per client at 15 Hz). Small enough; binary encoding was not worth the extra code. |
 | No off-screen arrows to Golden Stars, no "thief in your base" alarm | Not in the brief. Both are possible small additions. |
 | Fixed map | One hand-authored map, as in the brief. |

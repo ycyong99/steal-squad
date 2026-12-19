@@ -82,10 +82,12 @@ export class Net {
       this.onMsg(msg);
     };
 
-    ws.onclose = () => {
+    ws.onclose = (e: CloseEvent) => {
       clearInterval(this.pingTimer);
       if (this.ws !== ws) return;
       this.ws = null;
+      // 4000: the same player connected from another tab; don't fight over the slot.
+      if (e.code === 4000) this.fatal = true;
       if (this.stopped || this.fatal) {
         this.onStatus('closed');
         return;

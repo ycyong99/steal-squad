@@ -69,6 +69,11 @@ function join(name: string, code: string): void {
   const s: Session = { code, myId: -1, roster: [], snap: null, notice: '', play: null, results: null, net: null as unknown as Net };
   s.net = new Net(code, name, (m) => onMessage(s, m), (st) => {
     if (session !== s) return;
+    if (st === 'closed') {
+      history.replaceState(null, '', '/');
+      showMenu('Disconnected. You may have joined from another tab.');
+      return;
+    }
     if (st === 'reconnecting') {
       s.notice = 'Connection lost — reconnecting…';
       render();
