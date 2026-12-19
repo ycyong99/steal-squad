@@ -2,8 +2,11 @@
 
 import './style.css';
 import { CODE_RE, type RosterEntry, type ServerMsg, type Snapshot } from '../worker/protocol';
+import { ClientGame } from './game';
+import { Input } from './input';
 import { Net, createRoom } from './net';
-import { renderLobby, renderMenu, renderMessage } from './ui';
+import { Renderer } from './render';
+import { h, renderLobby, renderMenu, renderMessage } from './ui';
 
 const root = document.getElementById('app')!;
 
@@ -14,6 +17,16 @@ interface Session {
   roster: RosterEntry[];
   snap: Snapshot | null;
   notice: string;
+  play: PlayScreen | null;
+}
+
+/** Everything that exists only while the game screen is showing. */
+interface PlayScreen {
+  game: ClientGame;
+  input: Input;
+  renderer: Renderer;
+  hud: HTMLElement;
+  raf: number;
 }
 
 let session: Session | null = null;
@@ -24,6 +37,7 @@ function presetCode(): string | null {
 }
 
 function showMenu(notice = ''): void {
+  if (session) closePlay(session);
   session?.net.close();
   session = null;
   renderMenu(
@@ -48,7 +62,7 @@ function showMenu(notice = ''): void {
 function join(name: string, code: string): void {
   history.replaceState(null, '', `/?r=${code}`);
   renderMessage(root, `Joining ${code}…`);
-  const s: Session = { code, myId: -1, roster: [], snap: null, notice: '', net: null as unknown as Net };
+  const s: Session = { code, myId: -1, roster: [], snap: null, notice: '', play: null, net: null as unknown as Net };
   s.net = new Net(code, name, (m) => onMessage(s, m), (st) => {
     if (session !== s) return;
     if (st === 'reconnecting') {
@@ -64,18 +78,25 @@ function onMessage(s: Session, m: ServerMsg): void {
   if (session !== s) return;
   switch (m.t) {
     case 'joined':
+      if (s.myId !== m.playerId) closePlay(s);
       s.myId = m.playerId;
       s.roster = m.roster;
       s.snap = m.snapshot;
       s.notice = '';
       render();
+      if (s.play) s.play.game.onSnapshot(m.snapshot);
       break;
     case 'roster':
       s.roster = m.roster;
       render();
       break;
     case 'snapshot':
+      if (s.snap?.phase !== m.phase) {
+        s.snap = m;
+        render();
+      }
       s.snap = m;
+      s.play?.game.onSnapshot(m);
       break;
     case 'event':
       break;
@@ -94,6 +115,12 @@ function onMessage(s: Session, m: ServerMsg): void {
 function render(): void {
   const s = session;
   if (!s || s.myId < 0) return;
+  const phase = s.snap?.phase ?? 'lobby';
+  if (phase !== 'lobby') {
+    if (!s.play) openPlay(s);
+    return;
+  }
+  closePlay(s);
   renderLobby(root, s.code, s.roster, s.myId, {
     onStart: () => s.net.send({ t: 'startRound' }),
     onLeave: () => {
@@ -101,6 +128,48 @@ function render(): void {
       showMenu();
     },
   }, s.notice);
+}
+
+function openPlay(s: Session): void {
+  root.replaceChildren();
+  const wrap = h('div', { class: 'play' });
+  const hud = h('div', { class: 'hud' });
+  root.append(wrap);
+  const input = new Input();
+  const renderer = new Renderer(wrap);
+  wrap.append(hud);
+  const game = new ClientGame(s.myId, input, (msg) => s.net.send(msg));
+  const play: PlayScreen = { game, input, renderer, hud, raf: 0 };
+  s.play = play;
+  if (s.snap) game.onSnapshot(s.snap);
+  game.start();
+  if (import.meta.env.DEV) {
+    // Test hook for automated browser checks (dev builds only).
+    (window as unknown as Record<string, unknown>).__dbg = (id?: number) => {
+      const now = performance.now();
+      if (id === undefined) {
+        const me = game.me();
+        return { pred: game.myRenderPos(now, 0), server: me && { x: me.x, y: me.y, f: me.f, c: me.c }, phase: game.latest?.phase };
+      }
+      return game.interpolated(now).find((p) => p.id === id);
+    };
+  }
+  const frame = () => {
+    if (s.play !== play) return;
+    renderer.draw(game, s.roster);
+    play.raf = requestAnimationFrame(frame);
+  };
+  play.raf = requestAnimationFrame(frame);
+}
+
+function closePlay(s: Session): void {
+  const p = s.play;
+  if (!p) return;
+  s.play = null;
+  cancelAnimationFrame(p.raf);
+  p.game.stop();
+  p.input.dispose();
+  p.renderer.dispose();
 }
 
 showMenu();
