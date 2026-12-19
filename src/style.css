@@ -176,7 +176,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .banner.alert { color: #fff; background: var(--accent2); }
 .banner.go-small { color: #1b1d2b; background: #8fd3ff; }
 .mute {
-  position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 50px); left: 8px; pointer-events: auto;
+  position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 50px); left: 8px; pointer-events: auto; z-index: 5;
   width: 40px; height: 40px; border-radius: 10px; border: 0; background: rgba(17,18,27,0.72); font-size: 20px;
 }
 .emotes {

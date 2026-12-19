@@ -14,6 +14,7 @@ import {
   type Snapshot,
 } from '../worker/protocol';
 import { sfx } from './audio';
+import { music } from './music';
 import { GAME_TITLE, ITEM_NAMES } from './config';
 import { ClientGame } from './game';
 import { Input } from './input';
@@ -134,6 +135,7 @@ function onMessage(s: Session, m: ServerMsg): void {
         sfx.play('lightsOut');
       }
       s.snap = m;
+      if (m.phase === 'playing') music.sync(m.timeLeft / TICK_HZ);
       s.play?.game.onSnapshot(m);
       s.play?.hud.update(m, s.roster, s.myId);
       if (m.phase === 'intermission') s.play?.hud.setIntermissionTime(Math.ceil(m.timeLeft / TICK_HZ));
@@ -236,7 +238,7 @@ function onEvent(s: Session, ev: GameEvent): void {
       sfx.play('emote', ev.player === me ? 1 : 0.5);
       break;
     case 'roundEnd':
-      sfx.play('end');
+      music.roundEnd(); // fade out, then the sting
       break;
   }
 }
@@ -285,14 +287,16 @@ function openPlay(s: Session): void {
     play.hud.update(s.snap, s.roster, s.myId);
   }
   game.start();
+  music.preload();
   if (import.meta.env.DEV) {
     // Test hook for automated browser checks (dev builds only).
     (window as unknown as Record<string, unknown>).__dbg = (id?: number) => {
       const now = performance.now();
       if (id === undefined) {
         const me = game.me();
-        return { pred: game.myRenderPos(now, 0), server: me && { x: me.x, y: me.y, f: me.f, c: me.c }, phase: game.latest?.phase };
+        return { pred: game.myRenderPos(now, 0), server: me && { x: me.x, y: me.y, f: me.f, c: me.c }, phase: game.latest?.phase, timeLeft: (game.latest?.timeLeft ?? 0) / TICK_HZ };
       }
+      if (id === -1) return music.debug();
       return game.interpolated(now).find((p) => p.id === id);
     };
   }
@@ -311,9 +315,16 @@ function closePlay(s: Session): void {
   if (!p) return;
   s.play = null;
   cancelAnimationFrame(p.raf);
+  music.reset();
   p.game.stop();
   p.input.dispose();
   p.renderer.dispose();
+}
+
+// Audio may only start inside a user gesture. Any tap, click or key on the page counts
+// (pointerup/touchend/click are what mobile browsers accept; pointerdown is not enough on touch).
+for (const ev of ['pointerup', 'touchend', 'click', 'keydown']) {
+  document.addEventListener(ev, () => sfx.unlock(), { capture: true, passive: true });
 }
 
 showMenu();

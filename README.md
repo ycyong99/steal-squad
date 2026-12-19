@@ -85,7 +85,7 @@ For that case use:
 npm run deploy:inline
 ```
 
-This builds the client, inlines the JavaScript and CSS into one HTML file (`scripts/inline-client.mjs` → `dist/inline.html`, about 41 KB), and deploys `wrangler.inline.jsonc`. That config uses `worker/inline.ts`, which serves the page from inside the Worker script, so there is no asset upload. Game behaviour is identical. Both configs deploy the same Worker name, Durable Object and migration, so you can switch between the two commands at any time.
+This builds the client, inlines the JavaScript and CSS into one HTML file (`scripts/inline-client.mjs` → `dist/inline.html`, about 41 KB), and deploys `wrangler.inline.jsonc`. That config uses `worker/inline.ts`, which serves the page and the six music files (bundled as `Data` modules, about 650 KB in total) from inside the Worker script, so there is no asset upload. Game behaviour is identical. Both configs deploy the same Worker name, Durable Object and migration, so you can switch between the two commands at any time.
 
 Notes:
 
@@ -142,6 +142,48 @@ Performance, measured in headless Chromium with a Pixel 7 profile, 1 human + 7 b
 The mask resolution (`DARK_RES`) was tested from 1/16 to 1/2. It made no measurable difference: the cost was the number of screen pixels the scaled mask covers, so the fix was to cover fewer pixels.
 
 Limits of this measurement: headless Chromium draws canvas on the CPU, while phone browsers draw it on the GPU, so the absolute numbers are pessimistic. **60 fps on a real mid-range Android phone has not been measured.** If a phone drops frames during lights out, the next things to cut are the stash glow sprites, then the 1.5-second fade-in.
+
+### Music
+
+Background music changes with the clock. It uses three loops (files and how to replace them: [`assets/audio/README.md`](assets/audio/README.md)).
+
+| Time left | Music |
+|---|---|
+| 3:00 → 1:00 | Calm (96 BPM) |
+| 1:00 → 0:30 | Tense (120 BPM) |
+| 0:30 → 0:10 | Frantic (144 BPM), together with lights out |
+| 0:10 → 0:00 | Frantic plus a heartbeat on every beat |
+| Buzzer | The music fades out over 0.8 s, then the end sting plays. |
+
+How it works (`src/music.ts`):
+
+- One `AudioContext` for music and sound effects. At round start, the three loops start together as looping `AudioBufferSourceNode`s, each through its own `GainNode`. Only the calm gain is up.
+- A level change is a 1.5-second equal-power crossfade between two gains. `playbackRate` is never changed. All three loops are exactly 10 s long and the loop grid is counted back from the buzzer, so the 60 s and 30 s marks are on a bar line of every loop. The crossfades are scheduled in advance on the audio clock, not by timers.
+- Steal, tag and deposit sounds duck the music by 4 dB for 200 ms.
+- The music follows the server clock. If the music's idea of the buzzer time moves by more than 0.35 s (for example after the tab was in the background), it restarts in phase.
+
+| Rule | Behaviour |
+|---|---|
+| Autoplay | The `AudioContext` is created or resumed only inside a tap, click or key press. Before that there is no audio and no error. |
+| Mute | The 🔊 / 🔇 button is always on the game screen. The choice is saved on the device (`localStorage` key `steal-squad:muted`), so a player who mutes once stays muted. |
+| Background tab | The audio is suspended when the page is hidden and resumed when it is shown again. |
+| No audio | Missing files, a failed decode, a blocked context or mute: no music, and the game is not affected. |
+
+Checked in headless Chromium against `wrangler dev` with 70-second rounds:
+
+| Check | Result |
+|---|---|
+| Audio before any user gesture | No `AudioContext` |
+| Gains at round start (calm, tense, frantic) | 1, 0, 0 |
+| Tense crossfade | Started at 60 s left, complete at 58.4 s left |
+| Frantic crossfade | Started at 30 s left, complete at 28.3 s left |
+| `playbackRate` | 1 on all sources at all times |
+| Duck | Music gain went down to 0.63 (−4 dB) on steal, tag, deposit |
+| Tab hidden, then shown again | Suspended, then running; music buzzer time 46.59 s vs server 46.60 s |
+| After the buzzer | Music stopped |
+| Audio requests blocked | No music, round completed, no page errors |
+
+**The music has not been listened to by a person yet.** The checks above prove timing and levels, not that the music sounds good.
 
 ### Series (best of 3)
 
@@ -262,11 +304,15 @@ src/
   render.ts      Canvas draw loop and camera
   input.ts       Keyboard and touch thumbstick
   ui.ts          Menus, HUD, scoreboard, emotes, timer, intermission and series screens
-  audio.ts       Synthesised sound effects (no audio files)
+  audio.ts       Synthesised sound effects, the shared AudioContext, mute, ducking
+  music.ts       Adaptive background music (three phase-locked loops, crossfades)
   config.ts      Personalisation
   settings.ts    Device settings in localStorage (softer lights-out)
+assets/
+  audio/         Music loops (.ogg + .m4a) and their spec (README.md); served at /audio/
 scripts/
   inline-client.mjs  Inlines the built client into dist/inline.html (deploy:inline)
+  make-music.py      Synthesises the music loops (numpy + ffmpeg)
 wrangler.jsonc         Standard deploy config (Static Assets)
 wrangler.inline.jsonc  deploy:inline config (no Static Assets)
 test/

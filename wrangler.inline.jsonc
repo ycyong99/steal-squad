@@ -13,5 +13,7 @@
     "bindings": [{ "name": "ROOMS", "class_name": "GameRoom" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom"] }],
+  // Music loops are imported by worker/inline.ts as binary modules.
+  "rules": [{ "type": "Data", "globs": ["**/*.ogg", "**/*.m4a"], "fallthrough": true }],
   "observability": { "enabled": true }
 }
