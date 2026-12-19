@@ -1,0 +1,296 @@
+# Steal Squad
+
+A real-time multiplayer "steal from each other" party game for 4–8 players, played in a phone or laptop browser.
+
+Players join a private room with a 4-letter code. They take loot from the map and from each other's bases, and carry it back to their own stash. The highest stash value when the timer reaches zero wins.
+
+- No accounts, no database, no downloads. Identity is the room code and a display name.
+- No public matchmaking and no chat. Rooms are private and code-only. The only in-game communication is six fixed emotes.
+- One shareable URL. Runs on Cloudflare Workers and Durable Objects.
+
+---
+
+## Run locally
+
+Requirements: Node.js 20 or later.
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+Open http://localhost:5173. Open a second browser tab (or a private window) to join as a second player.
+
+`npm run dev` starts two processes:
+
+| Process | Port | Purpose |
+|---|---|---|
+| `wrangler dev` | 8787 | Worker and Durable Objects (game server), run locally in `workerd` |
+| `vite` | 5173 | Client with hot reload; forwards `/api` and `/room` (WebSocket) to port 8787 |
+
+### Play on a phone on the same Wi-Fi
+
+`vite` listens on all network interfaces. It prints a `Network:` URL, for example `http://192.168.1.20:5173`. Open that URL on the phone.
+
+### Production-like local run
+
+```bash
+npm run preview
+```
+
+This builds the client into `dist/` and serves everything from `wrangler dev` on http://localhost:8787, the same way Cloudflare serves it.
+
+### Shorter rounds for testing
+
+```bash
+npx wrangler dev --port 8787 --var ROUND_SECONDS:30
+```
+
+`ROUND_SECONDS` is a local test override only. It is not set in `wrangler.jsonc`, so deployed rounds are always 4 minutes. With a round shorter than 2 minutes, the "last items" moment moves to the half-way point.
+
+---
+
+## Deploy to Cloudflare
+
+1. Sign in to Wrangler once:
+
+   ```bash
+   npx wrangler login
+   ```
+
+   On a machine with no browser, set an API token instead (Cloudflare dashboard → My Profile → API Tokens → template "Edit Cloudflare Workers"):
+
+   ```bash
+   export CLOUDFLARE_API_TOKEN=your-token
+   ```
+
+2. Deploy:
+
+   ```bash
+   npm run deploy
+   ```
+
+   This type-checks, builds the client and runs `wrangler deploy`. Wrangler prints the URL, for example `https://steal-squad.<your-subdomain>.workers.dev`. Share that URL.
+
+Notes:
+
+- The Durable Object uses the SQLite storage backend (`new_sqlite_classes` in `wrangler.jsonc`). This backend is available on the Workers Free plan.
+- If the account has never used Workers, open the Workers page in the Cloudflare dashboard once to choose a `workers.dev` subdomain.
+
+---
+
+## How to play
+
+| Step | What happens |
+|---|---|
+| Lobby | The host creates a room and shares the code or link. 2–8 players join. The host presses **Start round**. |
+| Countdown | 3 seconds. |
+| Round | 4 minutes. |
+| Loot | Coins (1 pt) and Gems (3 pts) appear in the open areas. Walk over one to pick it up. You carry one item at a time. Everyone sees what you carry. |
+| Deposit | Walk into your own base while carrying. The item goes onto your stash. |
+| Steal | Stand inside another player's base with empty hands and press **STEAL** (Space / E on a keyboard). Stand still for 1.5 seconds. You take the top (most recently deposited) item of their stash. Moving cancels the steal. |
+| Tag | Stand inside your own base and touch a thief. A thief who is mid-steal, or still inside with your item, drops the item and is frozen for 3 seconds. |
+| Last 60 seconds | "LAST ITEMS!" flashes. Golden Stars (8 pts) appear. A second, smaller wave appears at 30 seconds. |
+| End | Score = value in your stash at zero. Items still carried count for nobody. Ties are shared. The host presses **Play again** to go back to the lobby. |
+
+Controls:
+
+| Device | Move | Steal |
+|---|---|---|
+| Keyboard | WASD or arrow keys | Space, E or Enter |
+| Touch | Put a thumb anywhere on the screen and drag (floating thumbstick) | Round button at the bottom right |
+
+---
+
+## Edit the map
+
+The map is `worker/map.json`. The server and the client both read it. No code changes are necessary.
+
+```json
+{
+  "tileSize": 32,
+  "rows": ["#####...", "..."],
+  "labels": [{ "id": "centre", "x": 23.5, "y": 23.5 }]
+}
+```
+
+Tile legend for `rows` (one character per tile):
+
+| Character | Meaning |
+|---|---|
+| `#` | Wall |
+| `.` | Floor |
+| `*` | Floor where neutral loot can appear |
+| `1` … `8` | Base tiles of base 1 … 8. The player spawns, and the stash sits, at the centre of the base's tiles. |
+
+Rules:
+
+- All rows must have the same length.
+- Surround the map with `#`.
+- Bases must be numbered from `1` without gaps. The map needs at least 2 bases. The number of bases is the maximum number of players (up to 8).
+- Make each base a rectangle with at least one opening 2 or more tiles wide. Players are 22 px wide; a 1-tile (32 px) gap is tight.
+- Put enough `*` tiles in the open areas. The game spreads items out, so about 100 `*` tiles is a good number.
+- `labels` are text anchors in tile coordinates (decimals allowed). The text for each `id` is in `src/config.ts` (`MAP_LABELS`).
+
+The map loader checks the file at start-up and stops with an error message if a row length or a character is wrong.
+
+---
+
+## Change names, colours and labels: `src/config.ts`
+
+All personalisation is in `src/config.ts`:
+
+| Setting | What it changes |
+|---|---|
+| `GAME_TITLE` | Menu logo, browser tab title, share text |
+| `PLAYER_COLOURS` | Colour of each base and of the player who owns it |
+| `ITEM_NAMES` | Names of the three item tiers in announcements |
+| `ITEM_COLOURS` | Colours of the coin, gem and star shapes |
+| `MAP_LABELS` | Text for the label anchors in `map.json` |
+| `MAP_COLOURS` | Floor, wall and label colours |
+| `LAST_ITEMS_TEXT` | Text of the 60-second flash |
+
+Point values (1 / 3 / 8), timings and limits are game rules. They are in `worker/protocol.ts` and `worker/game.ts`, because the server must use the same values.
+
+---
+
+## Project layout
+
+```
+worker/
+  index.ts       Worker entry: static assets, POST /api/rooms, /room/:code WebSocket upgrade
+  GameRoom.ts    Durable Object: one per room code; sockets, lobby, phases, tick loop
+  game.ts        Pure game rules for one round (movement, loot, steal, tag, scores)
+  sim.ts         Shared map parsing, movement and wall collision (server AND client)
+  protocol.ts    Shared message types and constants (server AND client)
+  map.json       Tilemap
+src/
+  main.ts        Entry and screen routing (menu / lobby / game / scoreboard)
+  net.ts         WebSocket client, keepalive, reconnect and rejoin
+  game.ts        Client game state: snapshot buffer, interpolation, prediction
+  render.ts      Canvas draw loop and camera
+  input.ts       Keyboard and touch thumbstick
+  ui.ts          Menus, HUD, scoreboard, emotes, timer, results
+  audio.ts       Synthesised sound effects (no audio files)
+  config.ts      Personalisation
+test/
+  rules.test.ts  Unit tests of the game rules (npm test)
+  bot.ts         Headless bot client for end-to-end tests
+  e2e-*.ts       End-to-end tests against a running wrangler dev (npm run test:e2e)
+```
+
+`worker/game.ts`, `src/game.ts`, `src/audio.ts` and `test/` are additions to the suggested layout. They keep the rules testable without sockets and keep `render.ts` to drawing only.
+
+---
+
+## Architecture
+
+### Server authority
+
+The client sends intents only: a movement direction, "interact", an emote id, "start", "play again". The Durable Object decides every outcome: positions, pickups, steals, tags, scores and the timer. The server ignores client positions; there are none in the protocol.
+
+Movement anti-cheat: each input message moves a player by at most one step. Each player gets one movement step per server tick, with a small reserve of 3 to absorb network jitter. A client that sends inputs faster does not move faster.
+
+### Tick model
+
+| Item | Value |
+|---|---|
+| Server simulation | 15 Hz (`setInterval` in the Durable Object, during countdown and round only) |
+| Snapshots | 15 Hz, JSON, integer positions, player flags as a bitfield, short keys |
+| Client render | `requestAnimationFrame` (60 fps on most devices) |
+| Other players | Drawn 110 ms in the past, interpolated between the two snapshots around that time |
+| Own player | Predicted with the same `step()` function the server uses; reconciled on each snapshot by replaying unacknowledged inputs; small corrections are smoothed |
+
+Positions are integers and movement is integer maths, so client prediction and server simulation give the same result for the same inputs.
+
+### Protocol
+
+Defined in `worker/protocol.ts` as discriminated unions on the field `t`.
+
+| Direction | Messages |
+|---|---|
+| Client → server | `join`, `input`, `interact`, `emote`, `startRound`, `playAgain` |
+| Server → client | `joined`, `roster`, `snapshot`, `event`, `error` |
+
+Differences from the original brief:
+
+- `roster` (names, bases, host, connected) is sent only when it changes, so names are not repeated 15 times a second.
+- `playAgain` is a separate host message for "results → lobby".
+- `join` has an optional `rejoinToken`, so a player who drops can return to the same base during a round.
+- `event` kinds also include `pickup`, `lastItems`, `roundStart` and `emote`.
+
+### Room lifecycle
+
+- `POST /api/rooms` makes a 4-letter code on the server from `BCDFGHJKLMNPQRSTVWXZ` (no vowels, so no O / I; no digits, so no 0 / 1). The Worker asks that code's Durable Object to claim it and retries if the code is in use.
+- `idFromName(code)` maps the code to its Durable Object.
+- A `join` for a code that was never created is refused, so a typing mistake does not make an empty room.
+- WebSocket Hibernation API: the object accepts sockets with `ctx.acceptWebSocket`. In the lobby and on the results screen there is no timer, so an idle room can be evicted from memory and costs nothing. The roster is in Durable Object storage and on each socket's attachment, so it survives eviction. Keepalive pings are answered by `setWebSocketAutoResponse`, which does not wake the object.
+- When the last socket closes, the object sets a storage alarm for 10 minutes. If no socket is connected when the alarm runs, it deletes all its storage. The code is then free again.
+
+### Why plain Canvas 2D and not KAPLAY
+
+The game draws a static tilemap, circles, three item shapes and some text. Plain canvas does this in about 400 lines. The difficult parts (server authority, prediction, interpolation, collision shared with the server) must be custom code in any case, and the collision code must run in the Worker, where a browser game library is not useful. KAPLAY would add a dependency and its own game loop and entity model without removing that work.
+
+---
+
+## Tests
+
+```bash
+npm test
+```
+
+Unit tests of the rules in `worker/game.ts`: loot spawning, pickup, deposit, one item at a time, input flood speed cap, the 1.5-second steal, steal cancel on movement, tag and freeze, drop and recovery, and who can tag.
+
+```bash
+npm run dev
+```
+
+```bash
+npm run test:e2e
+```
+
+End-to-end tests with headless bots against the local server: loot and deposit, steal and tag, and a full round (countdown, legendary wave, results, final scores equal stash values, carried items not counted). Set `BOTS=8` for an 8-player round.
+
+---
+
+## Safety
+
+- Rooms are private. There is no room list and no matchmaking. A room exists only after "Create new room", and you can join only with its code.
+- The display name is the only free-text input. The room code is entered with an on-screen letter pad. The server keeps only letters, digits, spaces and `_ . -`, and cuts the name to 12 characters. There is no word filter (see "Deliberate omissions").
+- No chat. Emotes are an index into a fixed list of six. The server rejects other values and limits each player to one emote per 1.2 seconds.
+- No accounts, no personal data, no database. A room's storage is deleted 10 minutes after its last player leaves.
+
+---
+
+## Rule interpretations
+
+Points where the brief was open, and the choice made:
+
+| Topic | Choice | Reason |
+|---|---|---|
+| Who can be tagged | A thief inside your base who is mid-steal on your stash, **or** who is still inside your base carrying an item stolen from you. | The brief says a tagged thief "drops the carried item", but a mid-steal thief carries nothing yet. Allowing the tag until the thief leaves your base makes that rule meaningful. |
+| Loot "inside player bases" | Each stash starts with 2 Coins. | There is something to steal from the first second. All players start equal. |
+| Pickup | Automatic when you walk over an item with empty hands. | Fewer buttons for 10–12-year-olds on a phone. The interact button is used for stealing. |
+| Deposit | Automatic when you enter your own base. Interact also deposits. | As in the brief. |
+| After a tag | The thief cannot pick up the dropped item until 1.5 s after the freeze ends, and cannot be tagged again for 1.5 s after the freeze ends. | Stops tag-lock and instant re-grab. |
+| Legendary items | 2–5 (depends on player count) at the 60-second mark, plus 1–3 more at 30 seconds. | Keeps the comeback mechanic alive until the end. |
+| Late joiners | Can join in the lobby and on the results screen. Refused during countdown and round; the client says "Try again when it ends". | Simplest correct option. |
+| Player leaves mid-round | Their base and stash stay (others can still steal from them). Their carried item drops. They can rejoin within the round from the same browser tab. | |
+
+---
+
+## Deliberate omissions
+
+| Omission | Trade-off |
+|---|---|
+| No name word filter | Names can contain any letters. Rooms are private and invite-only, so exposure is limited to people who have the code. A word list can be added in `cleanName()` in `worker/protocol.ts`. |
+| No rate limit on room creation | A script could create many rooms. Each one costs a little storage for 10 minutes. Cloudflare rate-limiting rules can be added in front of `/api/rooms` if necessary. |
+| No mid-round join | A late player waits for the scoreboard. |
+| Movement inputs are not "replayed" for remote players | Other players are drawn 110 ms in the past (standard entity interpolation). Tags are decided at the server's current positions. On slow mobile networks a tag can feel slightly late. Lag compensation was not added. |
+| No player-player collision | Players pass through each other. Bodies blocking doorways would add a physics problem and make tags ambiguous. |
+| JSON snapshots, not binary | About 1 KB per snapshot with 8 players (about 15 KB/s per client). Small enough; binary encoding was not worth the extra code. |
+| No off-screen arrows to Golden Stars, no "thief in your base" alarm | Not in the brief. Both are possible small additions. |
+| Fixed map | One hand-authored map, as in the brief. |

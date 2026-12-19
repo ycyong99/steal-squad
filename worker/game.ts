@@ -129,6 +129,15 @@ export class GameSim {
     return (this.stashes.get(b)?.length ?? 0) > 0 ? b : -1;
   }
 
+  /** A player came back on a new connection: their input numbering starts again. */
+  resetInputs(pid: number): void {
+    const lp = this.players.get(pid);
+    if (!lp) return;
+    lp.q = [];
+    lp.lastQueuedSeq = 0;
+    lp.ack = 0;
+  }
+
   /** A player left mid-round: they drop what they carry and stop stealing. */
   setDisconnected(pid: number): void {
     const lp = this.players.get(pid);

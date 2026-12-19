@@ -188,6 +188,7 @@ export class GameRoom extends DurableObject<Env> {
           }
         }
         ws.serializeAttachment({ pid: p.id } satisfies Attachment);
+        this.game?.resetInputs(p.id);
         this.sendJoined(ws, p);
         this.broadcastRoster();
         return;

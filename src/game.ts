@@ -51,6 +51,14 @@ export class ClientGame {
     clearInterval(this.timer);
   }
 
+  /** New connection to the same room: the server restarted our input numbering. */
+  resetPrediction(): void {
+    this.seq = 0;
+    this.pending = [];
+    this.hasPred = false;
+    this.corr = { x: 0, y: 0 };
+  }
+
   me(): SnapPlayer | undefined {
     return this.latest?.players.find((p) => p.i === this.myId);
   }

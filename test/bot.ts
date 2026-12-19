@@ -11,6 +11,7 @@ export class Bot {
   snap: Snapshot | null = null;
   events: GameEvent[] = [];
   errors: string[] = [];
+  maxSnapshotBytes = 0;
   private seq = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   target: { x: number; y: number } | null = null;
@@ -43,7 +44,10 @@ export class Bot {
           this.snap = m.snapshot;
           resolve();
         } else if (m.t === 'roster') this.roster = m.roster;
-        else if (m.t === 'snapshot') this.snap = m;
+        else if (m.t === 'snapshot') {
+          this.snap = m;
+          this.maxSnapshotBytes = Math.max(this.maxSnapshotBytes, String(e.data).length);
+        }
         else if (m.t === 'event') this.events.push(m.ev);
         else if (m.t === 'error') {
           this.errors.push(m.code);

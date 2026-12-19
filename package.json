@@ -4,12 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "vite build --logLevel warn",
     "dev": "concurrently -k -n worker,vite -c yellow,cyan \"wrangler dev --port 8787\" \"vite --host\"",
     "build": "vite build",
     "preview": "vite build && wrangler dev --port 8787",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p worker/tsconfig.json --noEmit",
     "deploy": "npm run typecheck && vite build && wrangler deploy",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "test:e2e": "tsx test/e2e-loot.ts && tsx test/e2e-steal.ts && tsx test/e2e-round.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",

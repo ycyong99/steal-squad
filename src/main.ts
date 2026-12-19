@@ -89,7 +89,10 @@ function onMessage(s: Session, m: ServerMsg): void {
       s.results = m.results;
       s.notice = '';
       render();
-      if (s.play) s.play.game.onSnapshot(m.snapshot);
+      if (s.play) {
+        s.play.game.resetPrediction();
+        s.play.game.onSnapshot(m.snapshot);
+      }
       break;
     case 'roster':
       s.roster = m.roster;

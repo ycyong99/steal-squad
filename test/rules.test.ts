@@ -157,3 +157,16 @@ test('only the base owner can tag, and only inside their own base', () => {
   const ev = g.step();
   assert.ok(!ev.some((e) => e.kind === 'tag'));
 });
+
+test('after a rejoin the server accepts input numbering from 1 again', () => {
+  const g = sim();
+  const p = g.players.get(1)!;
+  for (let s = 1; s <= 50; s++) g.queueInput(1, s, 0, 0);
+  for (let i = 0; i < 60; i++) g.step();
+  g.setDisconnected(1);
+  g.resetInputs(1);
+  const x0 = p.x;
+  g.queueInput(1, 1, 100, 0);
+  g.step();
+  assert.ok(p.x > x0);
+});

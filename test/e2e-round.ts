@@ -61,6 +61,9 @@ for (const sc of end.scores) {
   ok &&= match;
   console.log(`player ${sc.id}: score ${sc.score}, stash ${stashValue(st.t)}, carrying ${carry} ${match ? 'OK' : 'MISMATCH'}`);
 }
+let maxSnap = 0;
+for (const b of bots) maxSnap = Math.max(maxSnap, b.maxSnapshotBytes);
+console.log('largest snapshot received:', maxSnap, 'bytes');
 const errs = bots.flatMap((b) => b.errors);
 console.log(ok && errs.length === 0 ? 'PASS' : 'FAIL', errs);
 bots.forEach((b) => b.close());
