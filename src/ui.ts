@@ -1,6 +1,14 @@
 // Plain-DOM menus and HUD. The only free-text input anywhere is the display name.
 
-import { CODE_ALPHABET, CODE_LENGTH, MIN_PLAYERS, NAME_MAX, type RosterEntry } from '../worker/protocol';
+import {
+  CODE_ALPHABET,
+  CODE_LENGTH,
+  MIN_PLAYERS,
+  NAME_MAX,
+  stashValue,
+  type RosterEntry,
+  type Snapshot,
+} from '../worker/protocol';
 import { PLAYER_COLOURS } from './config';
 
 export function h<K extends keyof HTMLElementTagNameMap>(
@@ -179,4 +187,40 @@ export function renderLobby(
 
 export function renderMessage(root: HTMLElement, text: string): void {
   root.replaceChildren(h('div', { class: 'screen center' }, h('div', { class: 'hint' }, text)));
+}
+
+// ---------------------------------------------------------------- in-game HUD
+
+/** Live scoreboard and other overlays drawn as DOM on top of the canvas. */
+export class Hud {
+  private board = h('div', { class: 'scoreboard' });
+  private lastBoardKey = '';
+
+  constructor(readonly root: HTMLElement) {
+    root.append(this.board);
+  }
+
+  /** Called on every snapshot; only touches the DOM when something changed. */
+  update(snap: Snapshot, roster: RosterEntry[], myId: number): void {
+    const rows = snap.stashes
+      .map((st) => {
+        const r = roster.find((q) => q.id === st.o);
+        return { id: st.o, base: st.b, name: r?.name ?? '?', score: stashValue(st.t), away: r ? !r.connected : true };
+      })
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    const key = rows.map((r) => `${r.id}:${r.score}:${r.away}`).join('|');
+    if (key === this.lastBoardKey) return;
+    this.lastBoardKey = key;
+    this.board.replaceChildren(
+      ...rows.map((r) =>
+        h(
+          'div',
+          { class: `sb-row${r.id === myId ? ' me' : ''}${r.away ? ' away' : ''}` },
+          h('span', { class: 'dot', style: `background:${PLAYER_COLOURS[r.base % PLAYER_COLOURS.length]}` }),
+          h('span', { class: 'sb-name' }, r.name),
+          h('span', { class: 'sb-score' }, String(r.score)),
+        ),
+      ),
+    );
+  }
 }

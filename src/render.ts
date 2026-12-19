@@ -1,6 +1,6 @@
 // Canvas 2D renderer: map, bases, items, players, camera.
 
-import { PF, type RosterEntry } from '../worker/protocol';
+import { PF, Tier, stashValue, type RosterEntry, type Snapshot } from '../worker/protocol';
 import { MAP } from '../worker/sim';
 import { PLAYER_COLOURS } from './config';
 import type { ClientGame, ViewPlayer } from './game';
@@ -73,6 +73,11 @@ export class Renderer {
 
     ctx.drawImage(this.mapLayer, 0, 0);
     this.drawBases(roster, game.myId);
+    const snap = game.latest;
+    if (snap) {
+      this.drawStashes(snap, now);
+      for (const it of snap.items) drawItem(ctx, it.x, it.y, it.t, 1, now);
+    }
 
     // Players: draw others first, local player on top.
     players.sort((a, b) => (a.id === game.myId ? 1 : b.id === game.myId ? -1 : a.y - b.y));
@@ -141,8 +146,124 @@ export class Renderer {
       ctx.fillStyle = '#fff';
       ctx.fillText(r.name, p.x, p.y + 28);
     }
+    // Carried item floats above the head, visible to everyone.
+    if (p.carry >= 0) {
+      const bob = Math.sin(performance.now() / 150) * 2;
+      drawItem(ctx, p.x, p.y - 30 + bob, p.carry as Tier, 1.1, performance.now());
+    }
     ctx.globalAlpha = 1;
   }
+
+  /** Each base shows its stash as a pile; the top item (next to be stolen) pulses. */
+  private drawStashes(snap: Snapshot, now: number): void {
+    const ctx = this.ctx;
+    for (const st of snap.stashes) {
+      const b = MAP.bases[st.b];
+      if (!b) continue;
+      const n = st.t.length;
+      const shown = Math.min(n, STASH_SLOTS.length);
+      for (let k = 0; k < shown; k++) {
+        const idx = n - shown + k; // newest items on top of the pile
+        const [ox, oy] = STASH_SLOTS[shown - 1 - k];
+        drawItem(ctx, b.cx + ox, b.cy + oy, st.t[idx], 0.85, now);
+      }
+      if (n > 0) {
+        const pulse = 0.5 + 0.5 * Math.sin(now / 200);
+        ctx.strokeStyle = `rgba(255,255,255,${0.35 + 0.5 * pulse})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(b.cx, b.cy, 15, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      const label = `${stashValue(st.t)} pts`;
+      ctx.strokeText(label, b.cx, b.rect.y + b.rect.h - 8);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(label, b.cx, b.rect.y + b.rect.h - 8);
+    }
+  }
+}
+
+/** Offsets of stash items around the base centre; slot 0 is the top (centre). */
+const STASH_SLOTS: [number, number][] = (() => {
+  const out: [number, number][] = [[0, 0]];
+  for (const r of [26, 50]) {
+    const count = r === 26 ? 8 : 14;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 - Math.PI / 2;
+      out.push([Math.round(Math.cos(a) * r), Math.round(Math.sin(a) * r * 0.8)]);
+    }
+  }
+  return out;
+})();
+
+/** Items are distinct by shape AND colour: coin (common), gem (rare), star (legendary). */
+export function drawItem(ctx: CanvasRenderingContext2D, x: number, y: number, t: Tier, s: number, now: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  if (t === Tier.Common) {
+    ctx.fillStyle = '#c9822f';
+    ctx.beginPath();
+    ctx.arc(0, 0, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f0b25a';
+    ctx.beginPath();
+    ctx.arc(-1, -1, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#7a4a14';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 9, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (t === Tier.Rare) {
+    ctx.fillStyle = '#3fa2ff';
+    ctx.beginPath();
+    ctx.moveTo(0, -12);
+    ctx.lineTo(10, -2);
+    ctx.lineTo(0, 12);
+    ctx.lineTo(-10, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#bfe2ff';
+    ctx.beginPath();
+    ctx.moveTo(0, -12);
+    ctx.lineTo(5, -2);
+    ctx.lineTo(0, 3);
+    ctx.lineTo(-5, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#0d4f99';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -12);
+    ctx.lineTo(10, -2);
+    ctx.lineTo(0, 12);
+    ctx.lineTo(-10, -2);
+    ctx.closePath();
+    ctx.stroke();
+  } else {
+    const glow = 10 + 6 * Math.sin(now / 160);
+    ctx.shadowColor = '#ffe066';
+    ctx.shadowBlur = glow;
+    ctx.fillStyle = '#ffd23f';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 15 : 6.5;
+      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#a66f00';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function clampCam(c: number, view: number, size: number): number {

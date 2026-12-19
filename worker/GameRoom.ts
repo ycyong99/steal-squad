@@ -4,10 +4,8 @@ import {
   CODE_RE,
   MAX_PLAYERS,
   MIN_PLAYERS,
-  PF,
   TICK_MS,
   cleanName,
-  type SnapPlayer,
   type ClientMsg,
   type ErrorCode,
   type Phase,
@@ -15,7 +13,8 @@ import {
   type ServerMsg,
   type Snapshot,
 } from './protocol';
-import { BASE_ORDER, MAP, step } from './sim';
+import { GameSim } from './game';
+import { BASE_ORDER, MAP } from './sim';
 
 /** Room is wiped after this long with no connected sockets. */
 const IDLE_DESTROY_MS = 10 * 60 * 1000;
@@ -43,33 +42,9 @@ interface RoomRecord {
   players: PlayerInfo[];
 }
 
-/** Per-player state during a round. Lives in memory only (the tick loop keeps the object awake). */
-interface LivePlayer {
-  id: number;
-  base: number;
-  x: number;
-  y: number;
-  carry: number; // tier, or -1
-  frozenUntil: number; // tick
-  immuneUntil: number; // tick
-  steal: { base: number; ticks: number } | null;
-  q: { seq: number; dx: number; dy: number }[]; // pending inputs, one tick of movement each
-  lastQueuedSeq: number;
-  budget: number; // movement steps allowed; refills 1 per tick, so speed can't be cheated
-  ack: number; // last applied input seq
-}
-
-interface Game {
-  tick: number;
-  players: Map<number, LivePlayer>;
-}
-
-const MAX_QUEUED_INPUTS = 8;
-const MAX_STEP_BUDGET = 3;
-
 export class GameRoom extends DurableObject<Env> {
   private room: RoomRecord | null = null;
-  private game: Game | null = null;
+  private game: GameSim | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -130,7 +105,10 @@ export class GameRoom extends DurableObject<Env> {
         this.onStartRound(ws, pid);
         break;
       case 'input':
-        this.onInput(pid, msg);
+        this.game?.queueInput(pid, msg.seq, msg.dx, msg.dy);
+        break;
+      case 'interact':
+        if (this.room.phase === 'playing') this.game?.interact(pid);
         break;
       default:
         break;
@@ -225,17 +203,6 @@ export class GameRoom extends DurableObject<Env> {
     this.startGame();
   }
 
-  private onInput(pid: number, msg: Extract<ClientMsg, { t: 'input' }>): void {
-    const lp = this.game?.players.get(pid);
-    if (!lp) return;
-    const { seq, dx, dy } = msg;
-    if (!Number.isInteger(seq) || seq <= lp.lastQueuedSeq) return;
-    if (typeof dx !== 'number' || typeof dy !== 'number') return;
-    lp.lastQueuedSeq = seq;
-    lp.q.push({ seq, dx, dy });
-    if (lp.q.length > MAX_QUEUED_INPUTS) lp.q.splice(0, lp.q.length - MAX_QUEUED_INPUTS);
-  }
-
   // ------------------------------------------------------------ game loop
 
   private startGame(): void {
@@ -243,25 +210,7 @@ export class GameRoom extends DurableObject<Env> {
     const live = this.connectedIds();
     // Players who left before the start are dropped.
     room.players = room.players.filter((p) => live.has(p.id));
-    const players = new Map<number, LivePlayer>();
-    for (const p of room.players) {
-      const b = MAP.bases[p.base];
-      players.set(p.id, {
-        id: p.id,
-        base: p.base,
-        x: b.cx,
-        y: b.cy,
-        carry: -1,
-        frozenUntil: 0,
-        immuneUntil: 0,
-        steal: null,
-        q: [],
-        lastQueuedSeq: 0,
-        budget: 0,
-        ack: 0,
-      });
-    }
-    this.game = { tick: 0, players };
+    this.game = new GameSim(room.players.map((p) => ({ id: p.id, base: p.base })));
     room.phase = 'playing';
     void this.save();
     this.broadcastRoster();
@@ -277,19 +226,11 @@ export class GameRoom extends DurableObject<Env> {
   private tick(): void {
     const g = this.game;
     if (!g) return this.stopTimer();
-    g.tick++;
-    for (const lp of g.players.values()) {
-      lp.budget = Math.min(MAX_STEP_BUDGET, lp.budget + 1);
-      while (lp.budget >= 1 && lp.q.length > 0) {
-        const inp = lp.q.shift()!;
-        lp.budget--;
-        lp.ack = inp.seq;
-        if (lp.frozenUntil > g.tick) continue;
-        [lp.x, lp.y] = step(MAP, lp.x, lp.y, inp.dx, inp.dy);
-      }
-    }
+    const events = g.step();
     this.broadcast({ t: 'snapshot', ...this.snapshot() });
+    for (const ev of events) this.broadcast({ t: 'event', ev });
   }
+
 
   private async onSocketGone(ws: WebSocket): Promise<void> {
     let att: Attachment | null = null;
@@ -359,21 +300,11 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   private snapshot(): Snapshot {
-    const g = this.game;
     const phase = this.room?.phase ?? 'lobby';
-    if (!g) return { tick: 0, phase, timeLeft: 0, players: [], items: [], stashes: [] };
-    const live = this.connectedIds();
-    const players: SnapPlayer[] = [];
-    for (const lp of g.players.values()) {
-      let f = 0;
-      if (lp.frozenUntil > g.tick) f |= PF.Frozen;
-      if (lp.steal) f |= PF.Stealing;
-      if (live.has(lp.id)) f |= PF.Connected;
-      if (lp.immuneUntil > g.tick) f |= PF.Immune;
-      players.push({ i: lp.id, x: lp.x, y: lp.y, f, c: lp.carry, s: 0, a: lp.ack });
-    }
-    return { tick: g.tick, phase, timeLeft: 0, players, items: [], stashes: [] };
+    if (!this.game) return { tick: 0, phase, timeLeft: 0, players: [], items: [], stashes: [] };
+    return this.game.snapshot(phase, 0, this.connectedIds());
   }
+
 
   private send(ws: WebSocket, msg: ServerMsg): void {
     try {

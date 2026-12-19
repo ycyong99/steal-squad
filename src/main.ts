@@ -6,7 +6,7 @@ import { ClientGame } from './game';
 import { Input } from './input';
 import { Net, createRoom } from './net';
 import { Renderer } from './render';
-import { h, renderLobby, renderMenu, renderMessage } from './ui';
+import { Hud, h, renderLobby, renderMenu, renderMessage } from './ui';
 
 const root = document.getElementById('app')!;
 
@@ -25,7 +25,7 @@ interface PlayScreen {
   game: ClientGame;
   input: Input;
   renderer: Renderer;
-  hud: HTMLElement;
+  hud: Hud;
   raf: number;
 }
 
@@ -97,6 +97,7 @@ function onMessage(s: Session, m: ServerMsg): void {
       }
       s.snap = m;
       s.play?.game.onSnapshot(m);
+      s.play?.hud.update(m, s.roster, s.myId);
       break;
     case 'event':
       break;
@@ -139,9 +140,12 @@ function openPlay(s: Session): void {
   const renderer = new Renderer(wrap);
   wrap.append(hud);
   const game = new ClientGame(s.myId, input, (msg) => s.net.send(msg));
-  const play: PlayScreen = { game, input, renderer, hud, raf: 0 };
+  const play: PlayScreen = { game, input, renderer, hud: new Hud(hud), raf: 0 };
   s.play = play;
-  if (s.snap) game.onSnapshot(s.snap);
+  if (s.snap) {
+    game.onSnapshot(s.snap);
+    play.hud.update(s.snap, s.roster, s.myId);
+  }
   game.start();
   if (import.meta.env.DEV) {
     // Test hook for automated browser checks (dev builds only).

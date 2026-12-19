@@ -8,11 +8,13 @@
     "build": "vite build",
     "preview": "vite build && wrangler dev --port 8787",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p worker/tsconfig.json --noEmit",
-    "deploy": "npm run typecheck && vite build && wrangler deploy"
+    "deploy": "npm run typecheck && vite build && wrangler deploy",
+    "test": "node --import tsx --test test/*.test.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
     "concurrently": "^10.1.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vite": "^8.4.4",
     "wrangler": "^4.176.0"
