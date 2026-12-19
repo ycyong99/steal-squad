@@ -2,7 +2,7 @@
 
 import { EMOTES, PF, Tier, stashValue, type RosterEntry, type Snapshot } from '../worker/protocol';
 import { MAP } from '../worker/sim';
-import { PLAYER_COLOURS } from './config';
+import { ITEM_COLOURS, MAP_COLOURS, MAP_LABELS, PLAYER_COLOURS } from './config';
 import type { ClientGame, ViewPlayer } from './game';
 
 /** World pixels visible across the shorter side of the screen. */
@@ -302,22 +302,23 @@ export function drawItem(ctx: CanvasRenderingContext2D, x: number, y: number, t:
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
+  const [main, light, edge] = ITEM_COLOURS[t];
   if (t === Tier.Common) {
-    ctx.fillStyle = '#c9822f';
+    ctx.fillStyle = main;
     ctx.beginPath();
     ctx.arc(0, 0, 9, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#f0b25a';
+    ctx.fillStyle = light;
     ctx.beginPath();
     ctx.arc(-1, -1, 6, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#7a4a14';
+    ctx.strokeStyle = edge;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(0, 0, 9, 0, Math.PI * 2);
     ctx.stroke();
   } else if (t === Tier.Rare) {
-    ctx.fillStyle = '#3fa2ff';
+    ctx.fillStyle = main;
     ctx.beginPath();
     ctx.moveTo(0, -12);
     ctx.lineTo(10, -2);
@@ -325,7 +326,7 @@ export function drawItem(ctx: CanvasRenderingContext2D, x: number, y: number, t:
     ctx.lineTo(-10, -2);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = '#bfe2ff';
+    ctx.fillStyle = light;
     ctx.beginPath();
     ctx.moveTo(0, -12);
     ctx.lineTo(5, -2);
@@ -333,7 +334,7 @@ export function drawItem(ctx: CanvasRenderingContext2D, x: number, y: number, t:
     ctx.lineTo(-5, -2);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#0d4f99';
+    ctx.strokeStyle = edge;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(0, -12);
@@ -344,9 +345,9 @@ export function drawItem(ctx: CanvasRenderingContext2D, x: number, y: number, t:
     ctx.stroke();
   } else {
     const glow = 10 + 6 * Math.sin(now / 160);
-    ctx.shadowColor = '#ffe066';
+    ctx.shadowColor = light;
     ctx.shadowBlur = glow;
-    ctx.fillStyle = '#ffd23f';
+    ctx.fillStyle = main;
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {
       const r = i % 2 === 0 ? 15 : 6.5;
@@ -356,7 +357,7 @@ export function drawItem(ctx: CanvasRenderingContext2D, x: number, y: number, t:
     ctx.closePath();
     ctx.fill();
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = '#a66f00';
+    ctx.strokeStyle = edge;
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
@@ -383,15 +384,24 @@ function buildMapLayer(): HTMLCanvasElement {
     for (let x = 0; x < MAP.cols; x++) {
       const solid = MAP.solid[y * MAP.cols + x];
       if (solid) {
-        ctx.fillStyle = '#3b3f5e';
+        ctx.fillStyle = MAP_COLOURS.wall;
         ctx.fillRect(x * t, y * t, t, t);
-        ctx.fillStyle = '#4c5178';
+        ctx.fillStyle = MAP_COLOURS.wallTop;
         ctx.fillRect(x * t, y * t, t, 6);
       } else {
-        ctx.fillStyle = (x + y) % 2 === 0 ? '#23263a' : '#25283d';
+        ctx.fillStyle = (x + y) % 2 === 0 ? MAP_COLOURS.floorA : MAP_COLOURS.floorB;
         ctx.fillRect(x * t, y * t, t, t);
       }
     }
+  }
+  // Area labels painted on the floor.
+  ctx.font = 'bold 22px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = MAP_COLOURS.label;
+  for (const l of MAP.labels) {
+    const text = MAP_LABELS[l.id];
+    if (text) ctx.fillText(text, l.x, l.y);
   }
   return c;
 }

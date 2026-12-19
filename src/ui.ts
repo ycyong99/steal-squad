@@ -7,12 +7,13 @@ import {
   MIN_PLAYERS,
   NAME_MAX,
   TICK_HZ,
+  TIER_VALUE,
   stashValue,
   type RosterEntry,
   type Score,
   type Snapshot,
 } from '../worker/protocol';
-import { PLAYER_COLOURS } from './config';
+import { GAME_TITLE, ITEM_NAMES, LAST_ITEMS_TEXT, PLAYER_COLOURS } from './config';
 
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -103,7 +104,7 @@ export function renderMenu(root: HTMLElement, cb: MenuCallbacks, presetCode: str
     h(
       'div',
       { class: 'screen menu' },
-      h('h1', { class: 'logo' }, 'STEAL', h('br'), 'SQUAD'),
+      h('h1', { class: 'logo' }, ...logoLines(GAME_TITLE)),
       h('label', { class: 'label' }, 'Your name'),
       nameInput,
       err,
@@ -112,6 +113,14 @@ export function renderMenu(root: HTMLElement, cb: MenuCallbacks, presetCode: str
       createBtn,
     ),
   );
+}
+
+/** Split the title over two lines at the middle space, if any. */
+function logoLines(title: string): (string | Node)[] {
+  const words = title.toUpperCase().split(' ');
+  if (words.length < 2) return [words[0]];
+  const mid = Math.ceil(words.length / 2);
+  return [words.slice(0, mid).join(' '), h('br'), words.slice(mid).join(' ')];
 }
 
 export interface LobbyCallbacks {
@@ -146,7 +155,7 @@ export function renderLobby(
   const share = h('button', { class: 'btn small', type: 'button' }, 'Share link');
   share.onclick = async () => {
     try {
-      if (navigator.share) await navigator.share({ title: 'Steal Squad', text: `Join my Steal Squad room: ${code}`, url: link });
+      if (navigator.share) await navigator.share({ title: GAME_TITLE, text: `Join my ${GAME_TITLE} room: ${code}`, url: link });
       else {
         await navigator.clipboard.writeText(link);
         share.textContent = 'Link copied!';
@@ -207,7 +216,12 @@ export class Hud {
   private results = h('div', { class: 'results hidden' });
   private lastTimerText = '';
 
-  private flash = h('div', { class: 'flash' }, h('div', { class: 'flash-text' }, 'LAST ITEMS!'), h('div', { class: 'flash-sub' }, 'Legendary loot is out — grab it!'));
+  private flash = h(
+    'div',
+    { class: 'flash' },
+    h('div', { class: 'flash-text' }, LAST_ITEMS_TEXT),
+    h('div', { class: 'flash-sub' }, `${ITEM_NAMES[2]}s are out (${TIER_VALUE[2]} pts) — grab them!`),
+  );
   private flashUntil = 0;
   readonly emoteBar = h('div', { class: 'emotes' });
   readonly muteBtn = h('button', { class: 'mute', type: 'button', 'aria-label': 'Sound on/off' });

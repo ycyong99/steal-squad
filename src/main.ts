@@ -3,6 +3,7 @@
 import './style.css';
 import { CODE_RE, TICK_HZ, type GameEvent, type RosterEntry, type Score, type ServerMsg, type Snapshot } from '../worker/protocol';
 import { sfx } from './audio';
+import { GAME_TITLE, ITEM_NAMES } from './config';
 import { ClientGame } from './game';
 import { Input } from './input';
 import { Net, createRoom } from './net';
@@ -10,6 +11,7 @@ import { Renderer } from './render';
 import { Hud, h, renderLobby, renderMenu, renderMessage } from './ui';
 
 const root = document.getElementById('app')!;
+document.title = GAME_TITLE;
 
 interface Session {
   code: string;
@@ -172,7 +174,7 @@ function onEvent(s: Session, ev: GameEvent): void {
       if (ev.thief === me) shake(6);
       if (ev.victim === me) {
         shake(12);
-        hud?.showBanner(`${nameOf(s, ev.thief)} stole from you!`, 'alert', 1600);
+        hud?.showBanner(`${nameOf(s, ev.thief)} stole your ${ITEM_NAMES[ev.tier]}!`, 'alert', 1600);
       }
       break;
     case 'tag':
@@ -189,7 +191,7 @@ function onEvent(s: Session, ev: GameEvent): void {
       break;
     case 'legendarySpawn':
       sfx.play('legendary');
-      if (!hud?.flashing) hud?.showBanner(`${ev.count} more LEGENDARY LOOT!`, 'legend', 2500);
+      if (!hud?.flashing) hud?.showBanner(`${ev.count} more ${ITEM_NAMES[2]}s!`, 'legend', 2500);
       break;
     case 'emote':
       play?.renderer.addEmote(ev.player, ev.id);
