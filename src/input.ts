@@ -1,5 +1,8 @@
-// Player input: keyboard (WASD / arrows, Space or E to interact).
-// The on-screen thumbstick for touch is added in the mobile milestone.
+// Player input: keyboard (WASD / arrows, Space or E to interact) and a
+// floating on-screen thumbstick for touch. Interact on touch is a HUD button.
+
+const STICK_RADIUS = 56; // CSS px the knob can travel
+const DEAD_ZONE = 0.15;
 
 export class Input {
   private keys = new Set<string>();
@@ -13,7 +16,86 @@ export class Input {
     window.addEventListener('blur', this.onBlur);
   }
 
+  private stickId: number | null = null;
+  private origin = { x: 0, y: 0 };
+  private stickBase: HTMLElement | null = null;
+  private stickKnob: HTMLElement | null = null;
+  private layer: HTMLElement | null = null;
+
+  /**
+   * Floating thumbstick: touch anywhere on the layer (except buttons) and drag.
+   * Works one-handed in portrait because it appears wherever the thumb lands.
+   */
+  attachTouch(layer: HTMLElement): void {
+    this.layer = layer;
+    this.stickBase = document.createElement('div');
+    this.stickBase.className = 'stick-base';
+    this.stickKnob = document.createElement('div');
+    this.stickKnob.className = 'stick-knob';
+    this.stickBase.append(this.stickKnob);
+    layer.append(this.stickBase);
+    layer.addEventListener('pointerdown', this.onPointerDown);
+    layer.addEventListener('pointermove', this.onPointerMove);
+    layer.addEventListener('pointerup', this.onPointerUp);
+    layer.addEventListener('pointercancel', this.onPointerUp);
+  }
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' || this.stickId !== null) return;
+    this.stickId = e.pointerId;
+    this.layer!.setPointerCapture(e.pointerId);
+    this.origin = { x: e.clientX, y: e.clientY };
+    this.stickBase!.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+    this.stickBase!.classList.add('show');
+    this.moveKnob(0, 0);
+    e.preventDefault();
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerId !== this.stickId) return;
+    let dx = e.clientX - this.origin.x;
+    let dy = e.clientY - this.origin.y;
+    const len = Math.hypot(dx, dy);
+    if (len > STICK_RADIUS) {
+      // Drag past the edge: the stick follows the thumb, so it never "runs out".
+      const k = (len - STICK_RADIUS) / len;
+      this.origin.x += dx * k;
+      this.origin.y += dy * k;
+      this.stickBase!.style.transform = `translate(${this.origin.x}px, ${this.origin.y}px)`;
+      dx = e.clientX - this.origin.x;
+      dy = e.clientY - this.origin.y;
+    }
+    this.moveKnob(dx, dy);
+    const m = Math.min(1, Math.hypot(dx, dy) / STICK_RADIUS);
+    if (m < DEAD_ZONE) {
+      this.stick = { x: 0, y: 0 };
+      return;
+    }
+    // Rescale past the dead zone so small pushes still give a slow walk.
+    const scaled = (m - DEAD_ZONE) / (1 - DEAD_ZONE);
+    const n = Math.hypot(dx, dy) || 1;
+    this.stick = { x: (dx / n) * scaled * 100, y: (dy / n) * scaled * 100 };
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerId !== this.stickId) return;
+    this.stickId = null;
+    this.stick = { x: 0, y: 0 };
+    this.stickBase!.classList.remove('show');
+  };
+
+  private moveKnob(dx: number, dy: number): void {
+    this.stickKnob!.style.transform = `translate(${dx}px, ${dy}px)`;
+  }
+
   dispose(): void {
+    if (this.layer) {
+      this.layer.removeEventListener('pointerdown', this.onPointerDown);
+      this.layer.removeEventListener('pointermove', this.onPointerMove);
+      this.layer.removeEventListener('pointerup', this.onPointerUp);
+      this.layer.removeEventListener('pointercancel', this.onPointerUp);
+      this.stickBase?.remove();
+    }
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);

@@ -6,7 +6,7 @@ import { PLAYER_COLOURS } from './config';
 import type { ClientGame, ViewPlayer } from './game';
 
 /** World pixels visible across the shorter side of the screen. */
-const VIEW_SHORT_SIDE = 560;
+const VIEW_SHORT_SIDE = 500;
 
 export class Renderer {
   readonly canvas: HTMLCanvasElement;
@@ -61,8 +61,11 @@ export class Renderer {
     if (me) {
       const vw = cw / this.scale;
       const vh = ch / this.scale;
+      // In portrait the thumb covers the bottom of the screen, so keep the
+      // player in the upper part of the view.
+      const lead = ch > cw ? vh * 0.12 : 0;
       this.cam.x = clampCam(me.x, vw, MAP.width);
-      this.cam.y = clampCam(me.y, vh, MAP.height);
+      this.cam.y = clampCam(me.y + lead, vh, MAP.height);
     }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);

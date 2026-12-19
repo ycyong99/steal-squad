@@ -165,15 +165,22 @@ function onEvent(s: Session, ev: GameEvent): void {
 
 function openPlay(s: Session): void {
   root.replaceChildren();
-  const wrap = h('div', { class: 'play' });
+  const touch = navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
+  const wrap = h('div', { class: touch ? 'play touch' : 'play' });
   const hud = h('div', { class: 'hud' });
+  const touchLayer = h('div', { class: 'touch-layer' });
   root.append(wrap);
   const input = new Input();
   const renderer = new Renderer(wrap);
-  wrap.append(hud);
+  wrap.append(touchLayer, hud);
+  input.attachTouch(touchLayer);
   const game = new ClientGame(s.myId, input, (msg) => s.net.send(msg));
   const play: PlayScreen = { game, input, renderer, hud: new Hud(hud), raf: 0 };
   s.play = play;
+  play.hud.actionBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    input.pressInteract();
+  });
   if (s.snap) {
     game.onSnapshot(s.snap);
     play.hud.update(s.snap, s.roster, s.myId);
@@ -194,7 +201,7 @@ function openPlay(s: Session): void {
     if (s.play !== play) return;
     renderer.draw(game, s.roster);
     const myBase = s.roster.find((r) => r.id === s.myId)?.base ?? -1;
-    play.hud.setAction(game.action(myBase));
+    play.hud.setAction(game.action(myBase), game.me()?.s ?? 0);
     play.raf = requestAnimationFrame(frame);
   };
   play.raf = requestAnimationFrame(frame);

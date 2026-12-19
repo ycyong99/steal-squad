@@ -207,7 +207,7 @@ export class Hud {
   private lastTimerText = '';
 
   constructor(readonly root: HTMLElement) {
-    root.append(this.timer, this.board, this.hint, this.countdown, this.banner, this.results);
+    root.append(this.timer, this.board, this.hint, this.actionBtn, this.countdown, this.banner, this.results);
   }
 
   /** Short announcement across the middle of the screen. */
@@ -272,8 +272,19 @@ export class Hud {
     this.results.classList.add('hidden');
   }
 
-  /** Context hint for keyboard players (the touch button arrives with the mobile layout). */
-  setAction(action: 'steal' | 'stealing' | 'frozen' | null): void {
+  /** Big thumb button (touch) or keyboard hint: label follows what interact would do. */
+  readonly actionBtn = h('button', { class: 'action-btn', type: 'button' }, 'STEAL');
+  private actionKey = '';
+
+  setAction(action: 'steal' | 'stealing' | 'frozen' | null, stealPct = 0): void {
+    const key = `${action}:${action === 'stealing' ? Math.round(stealPct / 10) : 0}`;
+    if (key === this.actionKey) return;
+    this.actionKey = key;
+    const btn = this.actionBtn;
+    btn.className = `action-btn ${action ?? 'idle'}`;
+    btn.textContent =
+      action === 'steal' ? 'STEAL' : action === 'stealing' ? 'HOLD STILL' : action === 'frozen' ? 'FROZEN' : 'STEAL';
+    btn.style.setProperty('--p', `${action === 'stealing' ? stealPct : 0}`);
     if (action === this.lastAction) return;
     this.lastAction = action;
     const text =
@@ -287,6 +298,7 @@ export class Hud {
     this.hint.textContent = text;
     this.hint.classList.toggle('show', text !== '');
   }
+
 
   /** Called on every snapshot; only touches the DOM when something changed. */
   update(snap: Snapshot, roster: RosterEntry[], myId: number): void {
