@@ -1,0 +1,182 @@
+// Plain-DOM menus and HUD. The only free-text input anywhere is the display name.
+
+import { CODE_ALPHABET, CODE_LENGTH, MIN_PLAYERS, NAME_MAX, type RosterEntry } from '../worker/protocol';
+import { PLAYER_COLOURS } from './config';
+
+export function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string> = {},
+  ...children: (Node | string)[]
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') el.className = v;
+    else el.setAttribute(k, v);
+  }
+  for (const c of children) el.append(c);
+  return el;
+}
+
+const NAME_KEY = 'steal-squad:name';
+
+export interface MenuCallbacks {
+  onCreate(name: string): void;
+  onJoin(name: string, code: string): void;
+}
+
+/** Main menu: name entry, then Create or Join (code typed on an on-screen letter pad). */
+export function renderMenu(root: HTMLElement, cb: MenuCallbacks, presetCode: string | null, notice = ''): void {
+  root.replaceChildren();
+  const nameInput = h('input', {
+    class: 'name-input',
+    type: 'text',
+    maxlength: String(NAME_MAX),
+    placeholder: 'Your name',
+    autocomplete: 'off',
+    autocapitalize: 'words',
+    spellcheck: 'false',
+    enterkeyhint: 'done',
+  });
+  nameInput.value = localStorage.getItem(NAME_KEY) ?? '';
+  const err = h('div', { class: 'notice' }, notice);
+
+  const getName = (): string | null => {
+    const v = nameInput.value.trim();
+    if (!v) {
+      err.textContent = 'Type your name first.';
+      nameInput.focus();
+      return null;
+    }
+    localStorage.setItem(NAME_KEY, v);
+    return v;
+  };
+
+  // ---- code pad (no keyboard, letters from the room-code alphabet only)
+  let code = presetCode ?? '';
+  const slots = h('div', { class: 'code-slots' });
+  const drawSlots = () => {
+    slots.replaceChildren(
+      ...Array.from({ length: CODE_LENGTH }, (_, i) => h('span', { class: 'slot' }, code[i] ?? '')),
+    );
+    joinBtn.disabled = code.length !== CODE_LENGTH;
+  };
+  const pad = h('div', { class: 'pad' });
+  for (const ch of CODE_ALPHABET) {
+    const b = h('button', { class: 'key', type: 'button' }, ch);
+    b.onclick = () => {
+      if (code.length < CODE_LENGTH) code += ch;
+      drawSlots();
+    };
+    pad.append(b);
+  }
+  const back = h('button', { class: 'key wide', type: 'button' }, '⌫');
+  back.onclick = () => {
+    code = code.slice(0, -1);
+    drawSlots();
+  };
+  pad.append(back);
+
+  const joinBtn = h('button', { class: 'btn primary', type: 'button' }, 'Join room');
+  joinBtn.onclick = () => {
+    const n = getName();
+    if (n && code.length === CODE_LENGTH) cb.onJoin(n, code);
+  };
+  const createBtn = h('button', { class: 'btn', type: 'button' }, 'Create new room');
+  createBtn.onclick = () => {
+    const n = getName();
+    if (n) cb.onCreate(n);
+  };
+  drawSlots();
+
+  root.append(
+    h(
+      'div',
+      { class: 'screen menu' },
+      h('h1', { class: 'logo' }, 'STEAL', h('br'), 'SQUAD'),
+      h('label', { class: 'label' }, 'Your name'),
+      nameInput,
+      err,
+      h('div', { class: 'card' }, h('div', { class: 'label' }, 'Room code'), slots, pad, joinBtn),
+      h('div', { class: 'or' }, 'or'),
+      createBtn,
+    ),
+  );
+}
+
+export interface LobbyCallbacks {
+  onStart(): void;
+  onLeave(): void;
+}
+
+export function renderLobby(
+  root: HTMLElement,
+  code: string,
+  roster: RosterEntry[],
+  myId: number,
+  cb: LobbyCallbacks,
+  notice = '',
+): void {
+  root.replaceChildren();
+  const me = roster.find((p) => p.id === myId);
+  const connected = roster.filter((p) => p.connected);
+  const list = h('ul', { class: 'roster' });
+  for (const p of roster) {
+    list.append(
+      h(
+        'li',
+        { class: p.connected ? '' : 'away' },
+        h('span', { class: 'dot', style: `background:${PLAYER_COLOURS[p.base % PLAYER_COLOURS.length]}` }),
+        h('span', { class: 'pname' }, p.name + (p.id === myId ? ' (you)' : '')),
+        p.host ? h('span', { class: 'crown', title: 'Host' }, '👑') : '',
+      ),
+    );
+  }
+  const link = `${location.origin}/?r=${code}`;
+  const share = h('button', { class: 'btn small', type: 'button' }, 'Share link');
+  share.onclick = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Steal Squad', text: `Join my Steal Squad room: ${code}`, url: link });
+      else {
+        await navigator.clipboard.writeText(link);
+        share.textContent = 'Link copied!';
+      }
+    } catch {
+      /* user cancelled */
+    }
+  };
+  const leave = h('button', { class: 'btn small ghost', type: 'button' }, 'Leave');
+  leave.onclick = cb.onLeave;
+
+  let action: HTMLElement;
+  if (me?.host) {
+    const start = h('button', { class: 'btn primary big', type: 'button' }, 'Start round');
+    start.disabled = connected.length < MIN_PLAYERS;
+    start.onclick = cb.onStart;
+    action = h(
+      'div',
+      {},
+      start,
+      connected.length < MIN_PLAYERS ? h('div', { class: 'hint' }, `Need at least ${MIN_PLAYERS} players`) : '',
+    );
+  } else {
+    action = h('div', { class: 'hint' }, 'Waiting for the host to start…');
+  }
+
+  root.append(
+    h(
+      'div',
+      { class: 'screen lobby' },
+      h('div', { class: 'label' }, 'Room code'),
+      h('div', { class: 'bigcode' }, code),
+      h('div', { class: 'row' }, share, leave),
+      h('div', { class: 'label' }, `Players (${roster.length}/8)`),
+      list,
+      h('div', { class: 'notice' }, notice),
+      action,
+    ),
+  );
+}
+
+export function renderMessage(root: HTMLElement, text: string): void {
+  root.replaceChildren(h('div', { class: 'screen center' }, h('div', { class: 'hint' }, text)));
+}
