@@ -1,7 +1,8 @@
 // Entry point and screen routing: menu -> lobby -> game -> scoreboard.
 
 import './style.css';
-import { CODE_RE, type GameEvent, type RosterEntry, type Score, type ServerMsg, type Snapshot } from '../worker/protocol';
+import { CODE_RE, TICK_HZ, type GameEvent, type RosterEntry, type Score, type ServerMsg, type Snapshot } from '../worker/protocol';
+import { sfx } from './audio';
 import { ClientGame } from './game';
 import { Input } from './input';
 import { Net, createRoom } from './net';
@@ -97,6 +98,9 @@ function onMessage(s: Session, m: ServerMsg): void {
         s.snap = m;
         render();
       }
+      if (m.phase === 'countdown' && s.snap && Math.ceil(m.timeLeft / TICK_HZ) !== Math.ceil(s.snap.timeLeft / TICK_HZ)) {
+        sfx.play('beep');
+      }
       s.snap = m;
       s.play?.game.onSnapshot(m);
       s.play?.hud.update(m, s.roster, s.myId);
@@ -146,21 +150,61 @@ function render(): void {
 }
 
 function onEvent(s: Session, ev: GameEvent): void {
-  const hud = s.play?.hud;
+  const play = s.play;
+  const hud = play?.hud;
+  const me = s.myId;
+  const shake = (n: number) => play?.renderer.shake(n);
   switch (ev.kind) {
     case 'roundStart':
       hud?.showBanner('GO!', 'go', 900);
+      sfx.play('go');
+      break;
+    case 'pickup':
+      if (ev.player === me) sfx.play('pickup');
+      break;
+    case 'deposit':
+      // Feedback for everyone, strongest for the player involved.
+      sfx.play('deposit', ev.player === me ? 1 : 0.35);
+      if (ev.player === me) shake(4);
+      break;
+    case 'steal':
+      sfx.play('steal', ev.thief === me || ev.victim === me ? 1 : 0.35);
+      if (ev.thief === me) shake(6);
+      if (ev.victim === me) {
+        shake(12);
+        hud?.showBanner(`${nameOf(s, ev.thief)} stole from you!`, 'alert', 1600);
+      }
+      break;
+    case 'tag':
+      sfx.play('tag', ev.thief === me || ev.defender === me ? 1 : 0.35);
+      if (ev.thief === me) shake(14);
+      if (ev.defender === me) {
+        shake(8);
+        hud?.showBanner(`Caught ${nameOf(s, ev.thief)}!`, 'go-small', 1200);
+      }
+      break;
+    case 'lastItems':
+      hud?.showLastItems();
+      shake(10);
       break;
     case 'legendarySpawn':
-      hud?.showBanner(`${ev.count} LEGENDARY LOOT appeared!`, 'legend', 2500);
+      sfx.play('legendary');
+      if (!hud?.flashing) hud?.showBanner(`${ev.count} more LEGENDARY LOOT!`, 'legend', 2500);
+      break;
+    case 'emote':
+      play?.renderer.addEmote(ev.player, ev.id);
+      sfx.play('emote', ev.player === me ? 1 : 0.5);
       break;
     case 'roundEnd':
       s.results = ev.scores;
+      sfx.play('end');
       render();
       break;
-    default:
-      break;
   }
+}
+
+function nameOf(s: Session, id: number): string {
+  return s.roster.find((r) => r.id === id)?.name ?? 'Someone';
 }
 
 function openPlay(s: Session): void {
@@ -179,8 +223,25 @@ function openPlay(s: Session): void {
   s.play = play;
   play.hud.actionBtn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    sfx.unlock();
     input.pressInteract();
   });
+  play.hud.emoteBar.addEventListener('pointerdown', (e) => {
+    const id = Number((e.target as HTMLElement).closest('button')?.dataset.id);
+    if (!Number.isInteger(id)) return;
+    e.preventDefault();
+    sfx.unlock();
+    s.net.send({ t: 'emote', id });
+  });
+  play.hud.setMuted(sfx.muted);
+  play.hud.muteBtn.addEventListener('click', () => {
+    sfx.unlock();
+    sfx.setMuted(!sfx.muted);
+    play.hud.setMuted(sfx.muted);
+  });
+  // Audio may only start after a gesture: the thumbstick or a key counts too.
+  wrap.addEventListener('pointerdown', () => sfx.unlock());
+  window.addEventListener('keydown', () => sfx.unlock(), { once: true });
   if (s.snap) {
     game.onSnapshot(s.snap);
     play.hud.update(s.snap, s.roster, s.myId);

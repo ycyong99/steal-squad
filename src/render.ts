@@ -1,6 +1,6 @@
 // Canvas 2D renderer: map, bases, items, players, camera.
 
-import { PF, Tier, stashValue, type RosterEntry, type Snapshot } from '../worker/protocol';
+import { EMOTES, PF, Tier, stashValue, type RosterEntry, type Snapshot } from '../worker/protocol';
 import { MAP } from '../worker/sim';
 import { PLAYER_COLOURS } from './config';
 import type { ClientGame, ViewPlayer } from './game';
@@ -16,6 +16,17 @@ export class Renderer {
   private scale = 1;
   private dpr = 1;
   private lastFrame = performance.now();
+  private shakeAmt = 0;
+  private emotes = new Map<number, { id: number; at: number }>();
+
+  /** Kick the camera. Decays quickly. */
+  shake(amount: number): void {
+    this.shakeAmt = Math.max(this.shakeAmt, amount);
+  }
+
+  addEmote(player: number, id: number): void {
+    this.emotes.set(player, { id, at: performance.now() });
+  }
 
   constructor(parent: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -72,7 +83,21 @@ export class Renderer {
     ctx.fillStyle = '#11121b';
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     const k = this.dpr * this.scale;
-    ctx.setTransform(k, 0, 0, k, this.dpr * (cw / 2 - this.cam.x * this.scale), this.dpr * (ch / 2 - this.cam.y * this.scale));
+    let sx = 0;
+    let sy = 0;
+    if (this.shakeAmt > 0.3) {
+      sx = (Math.random() * 2 - 1) * this.shakeAmt;
+      sy = (Math.random() * 2 - 1) * this.shakeAmt;
+      this.shakeAmt *= Math.pow(0.002, dt / 1000);
+    } else this.shakeAmt = 0;
+    ctx.setTransform(
+      k,
+      0,
+      0,
+      k,
+      this.dpr * (cw / 2 - this.cam.x * this.scale + sx),
+      this.dpr * (ch / 2 - this.cam.y * this.scale + sy),
+    );
 
     ctx.drawImage(this.mapLayer, 0, 0);
     this.drawBases(roster, game.myId);
@@ -85,6 +110,40 @@ export class Renderer {
     // Players: draw others first, local player on top.
     players.sort((a, b) => (a.id === game.myId ? 1 : b.id === game.myId ? -1 : a.y - b.y));
     for (const p of players) this.drawPlayer(p, roster, p.id === game.myId);
+    for (const p of players) this.drawEmote(p, now);
+  }
+
+  /** Emote bubble above a player's head for 2.5 s, with a little pop-in. */
+  private drawEmote(p: ViewPlayer, now: number): void {
+    const e = this.emotes.get(p.id);
+    if (!e) return;
+    const age = now - e.at;
+    if (age > 2500) {
+      this.emotes.delete(p.id);
+      return;
+    }
+    const ctx = this.ctx;
+    const pop = age < 150 ? age / 150 : 1;
+    const fade = age > 2100 ? 1 - (age - 2100) / 400 : 1;
+    const y = p.y - 52 - Math.min(age, 2500) * 0.004;
+    ctx.globalAlpha = fade;
+    ctx.save();
+    ctx.translate(p.x, y);
+    ctx.scale(pop, pop);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 19, 0, Math.PI * 2);
+    ctx.moveTo(-6, 15);
+    ctx.lineTo(0, 26);
+    ctx.lineTo(6, 15);
+    ctx.fill();
+    ctx.font = '24px system-ui, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(EMOTES[e.id] ?? '', 0, 1);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   private drawBases(roster: RosterEntry[], myId: number): void {

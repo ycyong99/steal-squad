@@ -5,6 +5,7 @@ import {
   MAX_PLAYERS,
   MIN_PLAYERS,
   COUNTDOWN_SECONDS,
+  EMOTES,
   LAST_ITEMS_SECONDS,
   ROUND_SECONDS,
   TICK_HZ,
@@ -57,6 +58,7 @@ export class GameRoom extends DurableObject<Env> {
   private timeLeft = 0;
   private lastItemsAt = 0;
   private secondWaveAt = 0;
+  private lastEmote = new Map<number, number>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -121,6 +123,17 @@ export class GameRoom extends DurableObject<Env> {
       case 'interact':
         if (this.room.phase === 'playing') this.game?.interact(pid);
         break;
+      case 'emote': {
+        // Fixed emote set only; rate-limited so it can't be used to spam.
+        const id = msg.id;
+        if (!Number.isInteger(id) || id < 0 || id >= EMOTES.length) break;
+        if (this.room.phase === 'lobby') break;
+        const now = Date.now();
+        if (now - (this.lastEmote.get(pid) ?? 0) < 1200) break;
+        this.lastEmote.set(pid, now);
+        this.broadcast({ t: 'event', ev: { kind: 'emote', player: pid, id } });
+        break;
+      }
       case 'playAgain':
         await this.onPlayAgain(ws, pid);
         break;

@@ -148,3 +148,32 @@ button:disabled { opacity: 0.4; cursor: default; }
 .action-btn.idle { opacity: 0.35; }
 .action-btn.steal { background: #ffd23f; color: #1b1d2b; text-shadow: none; animation: pulse 0.7s infinite; border-color: #fff; }
 .action-btn.frozen { background: #8fd3ff; color: #1b1d2b; text-shadow: none; }
+
+/* ---- juice ---- */
+.banner.alert { color: #fff; background: var(--accent2); }
+.banner.go-small { color: #1b1d2b; background: #8fd3ff; }
+.mute {
+  position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 50px); left: 8px; pointer-events: auto;
+  width: 40px; height: 40px; border-radius: 10px; border: 0; background: rgba(17,18,27,0.72); font-size: 20px;
+}
+.emotes {
+  position: absolute; right: 8px; bottom: calc(max(22px, env(safe-area-inset-bottom)) + 108px);
+  display: flex; flex-direction: column; gap: 6px; pointer-events: auto;
+}
+.emote {
+  width: 44px; height: 44px; border-radius: 50%; border: 0; font-size: 24px; line-height: 1;
+  background: rgba(38,42,61,0.8); touch-action: none;
+}
+.emote:active { transform: scale(1.2); background: var(--accent); }
+.play:not(.touch) .emotes { bottom: 70px; }
+.flash {
+  position: absolute; inset: 0; display: none; place-content: center; text-align: center; gap: 8px;
+  pointer-events: none;
+}
+.flash.show { display: grid; animation: flashbg 0.3s steps(2) 10; }
+@keyframes flashbg { 0% { background: rgba(255,210,63,0.55); } 100% { background: rgba(255,77,109,0.55); } }
+.flash-text {
+  font-size: clamp(40px, 12vw, 120px); white-space: nowrap; font-weight: 900; color: #fff; line-height: 1;
+  text-shadow: 5px 5px 0 #1b1d2b; animation: pulse 0.4s infinite;
+}
+.flash-sub { font-size: 20px; font-weight: 800; color: #fff; text-shadow: 2px 2px 0 #1b1d2b; }

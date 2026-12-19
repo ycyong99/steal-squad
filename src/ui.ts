@@ -3,6 +3,7 @@
 import {
   CODE_ALPHABET,
   CODE_LENGTH,
+  EMOTES,
   MIN_PLAYERS,
   NAME_MAX,
   TICK_HZ,
@@ -206,8 +207,44 @@ export class Hud {
   private results = h('div', { class: 'results hidden' });
   private lastTimerText = '';
 
+  private flash = h('div', { class: 'flash' }, h('div', { class: 'flash-text' }, 'LAST ITEMS!'), h('div', { class: 'flash-sub' }, 'Legendary loot is out — grab it!'));
+  private flashUntil = 0;
+  readonly emoteBar = h('div', { class: 'emotes' });
+  readonly muteBtn = h('button', { class: 'mute', type: 'button', 'aria-label': 'Sound on/off' });
+
   constructor(readonly root: HTMLElement) {
-    root.append(this.timer, this.board, this.hint, this.actionBtn, this.countdown, this.banner, this.results);
+    for (let i = 0; i < EMOTES.length; i++) {
+      this.emoteBar.append(h('button', { class: 'emote', type: 'button', 'data-id': String(i) }, EMOTES[i]));
+    }
+    root.append(
+      this.timer,
+      this.muteBtn,
+      this.board,
+      this.hint,
+      this.emoteBar,
+      this.actionBtn,
+      this.countdown,
+      this.banner,
+      this.flash,
+      this.results,
+    );
+  }
+
+  setMuted(m: boolean): void {
+    this.muteBtn.textContent = m ? '🔇' : '🔊';
+  }
+
+  /** The 3-second full-screen "LAST ITEMS!" flash at the 60-second mark. */
+  showLastItems(): void {
+    this.flashUntil = performance.now() + 3000;
+    this.flash.classList.remove('show');
+    void this.flash.offsetWidth; // restart the CSS animation
+    this.flash.classList.add('show');
+    window.setTimeout(() => this.flash.classList.remove('show'), 3000);
+  }
+
+  get flashing(): boolean {
+    return performance.now() < this.flashUntil;
   }
 
   /** Short announcement across the middle of the screen. */
