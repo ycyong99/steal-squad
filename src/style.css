@@ -195,11 +195,25 @@ button:disabled { opacity: 0.4; cursor: default; }
 }
 .flash.show { display: grid; animation: flashbg 0.3s steps(2) 10; }
 @keyframes flashbg { 0% { background: rgba(255,210,63,0.55); } 100% { background: rgba(255,77,109,0.55); } }
+.flash.show.dark { animation: flashdark 2s ease-in forwards; }
+.flash.dark .flash-text { color: var(--accent); }
+@keyframes flashdark {
+  0% { background: rgba(255,255,255,0.85); } 12% { background: rgba(0,0,0,0.9); }
+  18% { background: rgba(255,255,255,0.4); } 26% { background: rgba(0,0,0,0.9); } 100% { background: rgba(0,0,0,0); }
+}
 .flash-text {
   font-size: clamp(40px, 12vw, 120px); white-space: nowrap; font-weight: 900; color: #fff; line-height: 1;
   text-shadow: 5px 5px 0 #1b1d2b; animation: pulse 0.4s infinite;
 }
-.flash-sub { font-size: 20px; font-weight: 800; color: #fff; text-shadow: 2px 2px 0 #1b1d2b; }
+.flash-sub {
+  font-size: 20px; font-weight: 800; color: #fff; text-shadow: 2px 2px 0 #1b1d2b;
+  max-width: 92vw; justify-self: center; padding: 0 8px;
+}
+
+/* ---- settings ---- */
+.toggle { display: flex; gap: 12px; align-items: flex-start; padding: 6px 0; font-size: 15px; color: var(--muted); line-height: 1.35; }
+.toggle b { color: var(--ink); }
+.toggle input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--accent); }
 
 /* ---- how to play ---- */
 .howto { background: var(--panel); border-radius: 12px; padding: 10px 12px; flex: none; }

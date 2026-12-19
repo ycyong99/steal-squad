@@ -136,6 +136,8 @@ export interface Score {
 export const COUNTDOWN_SECONDS = 3;
 export const ROUND_SECONDS = 180;
 export const LAST_ITEMS_SECONDS = 60;
+/** Lights out for the last 30 s. A client-side render effect only: the server sends the same state. */
+export const BLACKOUT_SECONDS = 30;
 export const SERIES_ROUNDS = 3;
 export const SERIES_WIN_POINTS = 2;
 export const INTERMISSION_SECONDS = 20;

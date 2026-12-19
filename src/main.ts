@@ -2,6 +2,7 @@
 
 import './style.css';
 import {
+  BLACKOUT_SECONDS,
   CODE_RE,
   SERIES_ROUNDS,
   TICK_HZ,
@@ -125,6 +126,12 @@ function onMessage(s: Session, m: ServerMsg): void {
       }
       if (m.phase === 'countdown' && s.snap && Math.ceil(m.timeLeft / TICK_HZ) !== Math.ceil(s.snap.timeLeft / TICK_HZ)) {
         sfx.play('beep');
+      }
+      // Lights out (client-side effect): announce once when the round crosses the 30 s mark.
+      if (m.phase === 'playing' && m.timeLeft <= BLACKOUT_SECONDS * TICK_HZ && !(s.snap?.phase === 'playing' && s.snap.timeLeft <= BLACKOUT_SECONDS * TICK_HZ)) {
+        s.play?.hud.showLightsOut();
+        s.play?.renderer.shake(8);
+        sfx.play('lightsOut');
       }
       s.snap = m;
       s.play?.game.onSnapshot(m);

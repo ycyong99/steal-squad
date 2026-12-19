@@ -107,6 +107,7 @@ Notes:
 | Steal | Stand inside another player's base with empty hands and press **STEAL** (Space / E on a keyboard). Stand still for 1.5 seconds. You take the top (most recently deposited) item of their stash. Moving cancels the steal. |
 | Tag | Stand inside your own base and touch a thief. A thief who is mid-steal, or still inside with your item, drops the item and is frozen for 3 seconds. |
 | Last 60 seconds | "LAST ITEMS!" flashes. Golden Stars (8 pts) appear. A second, smaller wave appears at 30 seconds. |
+| Last 30 seconds | **Lights out** (see below). |
 | End of a round | Score = value in your stash at zero. Items still carried count for nobody. The highest score wins the round; ties are shared. |
 
 Controls:
@@ -115,6 +116,32 @@ Controls:
 |---|---|---|
 | Keyboard | WASD or arrow keys | Space, E or Enter |
 | Touch | Put a thumb anywhere on the screen and drag (floating thumbstick) | Round button at the bottom right |
+
+### Lights out (last 30 seconds)
+
+At 30 seconds left, "LIGHTS OUT!" flashes for 2 seconds with a power-down sound, and the map goes dark over 1.5 seconds. It stays dark until the buzzer.
+
+- You see about 2.5 tiles around yourself. Everything else is near-black.
+- Every stash glows in its owner's colour, so you can always find a target.
+- Carried loot glows. A thief carrying loot can be seen from across the dark map.
+- **Settings → Softer lights-out** (on the opening screen and in the lobby) keeps the last 30 seconds at about 40% brightness instead of near-black. It is saved on the device (`localStorage`).
+
+The darkness is drawn by the client only. The server sends the same snapshots as before, so the dark cannot change any outcome. How it is drawn (`drawBlackout()` in `src/render.ts`):
+
+1. A small offscreen canvas (¼ of the screen resolution) is filled dark. Soft round holes are punched into it with `globalCompositeOperation = 'destination-out'`: one for you, one per stash, one per carried item.
+2. The rest of the screen gets a plain dark fill. The scaled-up mask is drawn only in the boxes around the holes.
+3. Stash and loot glows are drawn on top from pre-rendered sprites.
+
+Performance, measured in headless Chromium with a Pixel 7 profile, 1 human + 7 bots, CPU slowed 4×:
+
+| Version | Frame rate before lights out | Frame rate during lights out |
+|---|---|---|
+| First version: whole mask scaled over the full screen, `shadowBlur` on loot | 35 fps | 19 fps |
+| Shipped: plain fill + mask only around holes, sprite glows | 33 fps | 24 fps |
+
+The mask resolution (`DARK_RES`) was tested from 1/16 to 1/2. It made no measurable difference: the cost was the number of screen pixels the scaled mask covers, so the fix was to cover fewer pixels.
+
+Limits of this measurement: headless Chromium draws canvas on the CPU, while phone browsers draw it on the GPU, so the absolute numbers are pessimistic. **60 fps on a real mid-range Android phone has not been measured.** If a phone drops frames during lights out, the next things to cut are the stash glow sprites, then the 1.5-second fade-in.
 
 ### Series (best of 3)
 
@@ -207,6 +234,7 @@ All personalisation is in `src/config.ts`:
 | `MAP_LABELS` | Text for the label anchors in `map.json` |
 | `MAP_COLOURS` | Floor, wall and label colours |
 | `LAST_ITEMS_TEXT` | Text of the 60-second flash |
+| `LIGHTS_OUT_TEXT`, `LIGHTS_OUT_SUB` | Text of the 30-second "lights out" flash |
 | `HOW_TO_PLAY` | The short "How to play" card on the opening screen (open on a first visit, remembered when closed) and in the lobby (always open) |
 
 Point values (1 / 3 / 8), timings and limits are game rules. They are in `worker/protocol.ts` and `worker/game.ts`, because the server must use the same values.
@@ -236,6 +264,7 @@ src/
   ui.ts          Menus, HUD, scoreboard, emotes, timer, intermission and series screens
   audio.ts       Synthesised sound effects (no audio files)
   config.ts      Personalisation
+  settings.ts    Device settings in localStorage (softer lights-out)
 scripts/
   inline-client.mjs  Inlines the built client into dist/inline.html (deploy:inline)
 wrangler.jsonc         Standard deploy config (Static Assets)

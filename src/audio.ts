@@ -1,6 +1,6 @@
 // Tiny synthesised sound effects (Web Audio). No audio files to load.
 
-type Sfx = 'steal' | 'deposit' | 'tag' | 'pickup' | 'legendary' | 'beep' | 'go' | 'emote' | 'end';
+type Sfx = 'steal' | 'deposit' | 'tag' | 'pickup' | 'legendary' | 'beep' | 'go' | 'emote' | 'end' | 'lightsOut';
 
 const MUTE_KEY = 'steal-squad:muted';
 
@@ -60,6 +60,12 @@ class Audio {
         break;
       case 'end':
         [784, 659, 523, 784].forEach((f, i) => this.tone('triangle', f, f, t + i * 0.12, 0.2, v));
+        break;
+      case 'lightsOut':
+        // Power-down: a big switch clunk, then everything winds down.
+        this.noise(t, 0.08, v);
+        this.tone('sawtooth', 320, 30, t + 0.05, 0.9, v * 0.7);
+        this.tone('square', 160, 20, t + 0.05, 0.9, v * 0.4);
         break;
     }
   }

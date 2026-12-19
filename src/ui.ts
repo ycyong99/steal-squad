@@ -18,7 +18,8 @@ import {
   type Score,
   type Snapshot,
 } from '../worker/protocol';
-import { GAME_TITLE, HOW_TO_PLAY, ITEM_NAMES, LAST_ITEMS_TEXT, PLAYER_COLOURS } from './config';
+import { GAME_TITLE, HOW_TO_PLAY, ITEM_NAMES, LAST_ITEMS_TEXT, LIGHTS_OUT_SUB, LIGHTS_OUT_TEXT, PLAYER_COLOURS } from './config';
+import { settings } from './settings';
 
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -51,6 +52,24 @@ function howToPlay(alwaysOpen: boolean): HTMLDetailsElement {
   d.open = alwaysOpen || localStorage.getItem(HOWTO_KEY) !== '1';
   if (!alwaysOpen) d.addEventListener('toggle', () => localStorage.setItem(HOWTO_KEY, d.open ? '0' : '1'));
   return d;
+}
+
+/** Device settings (stored in localStorage). Shown on the menu and in the lobby. */
+function settingsCard(): HTMLDetailsElement {
+  const box = h('input', { type: 'checkbox' });
+  box.checked = settings.reducedDarkness;
+  box.onchange = () => settings.setReducedDarkness(box.checked);
+  return h(
+    'details',
+    { class: 'howto settings' },
+    h('summary', {}, 'Settings'),
+    h(
+      'label',
+      { class: 'toggle' },
+      box,
+      h('span', {}, h('b', {}, 'Softer lights-out'), h('br'), 'The last 30 s stay about 40% bright instead of nearly black.'),
+    ),
+  );
 }
 
 export interface MenuCallbacks {
@@ -134,6 +153,7 @@ export function renderMenu(root: HTMLElement, cb: MenuCallbacks, presetCode: str
       h('div', { class: 'card' }, h('div', { class: 'label' }, 'Room code'), slots, pad, joinBtn),
       h('div', { class: 'or' }, 'or'),
       createBtn,
+      settingsCard(),
     ),
   );
 }
@@ -245,6 +265,7 @@ export function renderLobby(
       h('div', { class: 'notice' }, notice),
       action,
       howToPlay(true),
+      settingsCard(),
     ),
   );
 }
@@ -270,13 +291,11 @@ export class Hud {
   private spectate = h('div', { class: 'spectate hidden' }, 'You join at the start of the next round');
   private lastTimerText = '';
 
-  private flash = h(
-    'div',
-    { class: 'flash' },
-    h('div', { class: 'flash-text' }, LAST_ITEMS_TEXT),
-    h('div', { class: 'flash-sub' }, `${ITEM_NAMES[2]}s are out (${TIER_VALUE[2]} pts) — grab them!`),
-  );
+  private flashText = h('div', { class: 'flash-text' });
+  private flashSub = h('div', { class: 'flash-sub' });
+  private flash = h('div', { class: 'flash' }, this.flashText, this.flashSub);
   private flashUntil = 0;
+  private flashTimer = 0;
   readonly emoteBar = h('div', { class: 'emotes' });
   readonly muteBtn = h('button', { class: 'mute', type: 'button', 'aria-label': 'Sound on/off' });
 
@@ -306,11 +325,23 @@ export class Hud {
 
   /** The 3-second full-screen "LAST ITEMS!" flash at the 60-second mark. */
   showLastItems(): void {
-    this.flashUntil = performance.now() + 3000;
-    this.flash.classList.remove('show');
+    this.showFlash(LAST_ITEMS_TEXT, `${ITEM_NAMES[2]}s are out (${TIER_VALUE[2]} pts) — grab them!`, 3000, '');
+  }
+
+  /** The 2-second "LIGHTS OUT!" flash at the 30-second mark. */
+  showLightsOut(): void {
+    this.showFlash(LIGHTS_OUT_TEXT, LIGHTS_OUT_SUB, 2000, 'dark');
+  }
+
+  private showFlash(text: string, sub: string, ms: number, cls: string): void {
+    this.flashText.textContent = text;
+    this.flashSub.textContent = sub;
+    this.flashUntil = performance.now() + ms;
+    this.flash.className = 'flash';
     void this.flash.offsetWidth; // restart the CSS animation
-    this.flash.classList.add('show');
-    window.setTimeout(() => this.flash.classList.remove('show'), 3000);
+    this.flash.className = `flash show ${cls}`;
+    clearTimeout(this.flashTimer);
+    this.flashTimer = window.setTimeout(() => (this.flash.className = 'flash'), ms);
   }
 
   get flashing(): boolean {

@@ -55,6 +55,10 @@ export const MAP_COLOURS = {
 /** Big announcement at the 60-second mark. */
 export const LAST_ITEMS_TEXT = 'LAST ITEMS!';
 
+/** Big announcement when the lights go out (last 30 seconds). */
+export const LIGHTS_OUT_TEXT = 'LIGHTS OUT!';
+export const LIGHTS_OUT_SUB = 'Stashes glow. Carried loot glows too!';
+
 /**
  * "How to play" card on the opening screen and in the lobby.
  * Each entry is [icon, text]. Keep it short: players read it while waiting.
@@ -66,5 +70,6 @@ export const HOW_TO_PLAY: [string, string][] = [
   ['🦹', "In someone else's base, press STEAL and stand still 1.5 s to take their top item."],
   ['✋', 'Thief in your base? Touch them to freeze them for 3 s and make them drop it.'],
   ['⭐', `Last 60 s: ${ITEM_NAMES[2]}s (${TIER_VALUE[2]} pts) appear. Most points in your stash at the end wins the round.`],
+  ['🔦', 'Last 30 s: lights out! You only see around you. Stashes and carried loot glow.'],
   ['🏆', 'Best of 3 rounds: first to win 2 rounds wins the match.'],
 ];
