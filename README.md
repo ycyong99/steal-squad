@@ -460,6 +460,8 @@ Points where the brief was open, and the choice made:
 
 ## Deliberate omissions
 
+v2 deviations (music tempos, bot reflex, room-level bot difficulty) and items not verified on a real device: [`DELIBERATE-OMISSIONS.md`](DELIBERATE-OMISSIONS.md).
+
 | Omission | Trade-off |
 |---|---|
 | No name word filter | Names can contain any letters. Rooms are private and invite-only, so exposure is limited to people who have the code. A word list can be added in `cleanName()` in `worker/protocol.ts`. |
